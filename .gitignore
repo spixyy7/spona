@@ -5,6 +5,7 @@ venv/
 build/
 dist/
 *.spec
+!packaging/spona.spec
 *.part
 Screenshot_*.png
 settings.json

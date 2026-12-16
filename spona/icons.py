@@ -43,6 +43,7 @@ class Glyph:
     SEND = "\ue724"
     KEYBOARD = "\ue765"
     RESET = "\ue72c"
+    UPDATE = "\ue777"
 
 
 _icon_family: list[str] = []

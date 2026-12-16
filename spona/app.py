@@ -1,5 +1,7 @@
 import ctypes
+import os
 import sys
+from pathlib import Path
 
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import QApplication
@@ -8,6 +10,7 @@ from .icons import app_icon
 from .main_window import MainWindow
 from .settings import APP_NAME, Settings
 from .theme import apply_theme
+from .updates import INSTALLED
 
 INSTANCE_KEY = "spona-adb-tool-instance"
 
@@ -24,6 +27,8 @@ def _bring_to_front(server: QLocalServer, window: MainWindow) -> None:
 
 
 def main() -> int:
+    if INSTALLED:
+        os.chdir(Path.home())
     if sys.platform == "win32":
         try:
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Spona.AdbTool")

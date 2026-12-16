@@ -1,4 +1,5 @@
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QTextDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -6,8 +7,10 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QRadioButton,
+    QTextBrowser,
     QToolButton,
     QVBoxLayout,
 )
@@ -16,6 +19,7 @@ from .collage import COPY_LAYOUTS
 from .icons import Glyph
 from .keybinds import ACTIONS, BY_ID, GROUPS, RESERVED, Keybinds, event_key, pretty
 from .theme import style_title_bar
+from .updates import RELEASES_PAGE, Updater
 from .widgets import tool_button
 
 DELETE_MODES = (
@@ -57,6 +61,13 @@ class StyledDialog(QDialog):
         if not self._styled:
             style_title_bar(self)
             self._styled = True
+
+
+def set_kind(label: QLabel, kind: str) -> None:
+    if label.property("kind") != kind:
+        label.setProperty("kind", kind)
+        label.style().unpolish(label)
+        label.style().polish(label)
 
 
 class DeleteDialog(StyledDialog):
@@ -124,6 +135,8 @@ class SettingsDialog(StyledDialog):
         network: dict | None = None,
         pcs: dict | None = None,
         on_shortcuts=None,
+        updater: Updater | None = None,
+        on_update=None,
     ):
         super().__init__("Settings", parent, 980)
         self._on_change = on_change
@@ -185,6 +198,8 @@ class SettingsDialog(StyledDialog):
             self._pc_section(computers, values, pcs)
         if network is not None:
             self._tailscale_section(computers)
+        if updater is not None:
+            self._update_section(gallery, values, updater, on_update)
         phones.addStretch(1)
         gallery.addStretch(1)
         computers.addStretch(1)
@@ -287,6 +302,46 @@ class SettingsDialog(StyledDialog):
         layout.addWidget(self._pc_status)
         self._sync_pc_boxes()
 
+    def _update_section(self, layout, values: dict, updater: Updater, on_update) -> None:
+        layout.addSpacing(10)
+        section = QLabel("Updates")
+        section.setObjectName("section")
+        layout.addWidget(section)
+        automatic = QCheckBox("Check for updates by itself")
+        automatic.setChecked(bool(values.get("auto_update", True)))
+        automatic.toggled.connect(lambda checked: self._on_change("auto_update", checked))
+        layout.addWidget(automatic)
+        status = QLabel("")
+        status.setObjectName("status")
+        status.setWordWrap(True)
+        layout.addSpacing(2)
+        layout.addWidget(status)
+        button = QPushButton("")
+        button.setAutoDefault(False)
+
+        def show() -> None:
+            status.setText(updater.text())
+            set_kind(status, updater.kind())
+            button.setText("Update…" if updater.release is not None else "Check now")
+            button.setEnabled(updater.busy != "checking")
+
+        def press() -> None:
+            if updater.release is None:
+                updater.check()
+            else:
+                self.accept()
+                QTimer.singleShot(0, on_update)
+
+        button.clicked.connect(press)
+        updater.changed.connect(show)
+        self.finished.connect(lambda _result: updater.changed.disconnect(show))
+        show()
+        row = QHBoxLayout()
+        row.addWidget(button)
+        row.addStretch(1)
+        layout.addSpacing(2)
+        layout.addLayout(row)
+
     def _on_pc_option(self, key: str, checked: bool) -> None:
         self._on_change(key, checked)
         self._sync_pc_boxes()
@@ -318,6 +373,95 @@ class SettingsDialog(StyledDialog):
         self.accept()
         if callback is not None:
             QTimer.singleShot(0, callback)
+
+
+class UpdateDialog(StyledDialog):
+    def __init__(self, updater: Updater, parent=None):
+        super().__init__("Update Spona", parent, 470)
+        self._updater = updater
+        release = updater.release
+        self._here = updater.installed and release.installable
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(10)
+        title = QLabel(f"Spona {release.version} is out")
+        title.setObjectName("dialogTitle")
+        have = f"You have {updater.current}"
+        if self._here:
+            detail = f"{have}. Spona closes, updates and opens again by itself. Your screenshots and settings stay."
+        elif updater.installed:
+            detail = f"{have}. This version has to be downloaded from GitHub."
+        else:
+            detail = f"{have}, and it runs from its source code. Get the installer from GitHub, or update the code."
+        hint = QLabel(detail)
+        hint.setObjectName("muted")
+        hint.setWordWrap(True)
+        layout.addWidget(title)
+        layout.addWidget(hint)
+        if release.notes:
+            notes = QTextBrowser()
+            notes.setObjectName("notes")
+            notes.setOpenExternalLinks(True)
+            notes.document().setMarkdown(release.notes, QTextDocument.MarkdownFeature.MarkdownNoHTML)
+            notes.document().setTextWidth(400)
+            notes.setFixedHeight(min(240, round(notes.document().size().height()) + 18))
+            layout.addWidget(notes)
+        self._bar = QProgressBar()
+        self._bar.setTextVisible(False)
+        self._status = QLabel("")
+        self._status.setObjectName("status")
+        self._status.setWordWrap(True)
+        layout.addWidget(self._bar)
+        layout.addWidget(self._status)
+        self._later = QPushButton("Later")
+        self._later.setAutoDefault(False)
+        self._later.clicked.connect(self._on_later)
+        self._go = QPushButton("Update now" if self._here else "Open GitHub")
+        self._go.setObjectName("primary")
+        self._go.setDefault(True)
+        self._go.clicked.connect(self._on_go)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self._later)
+        buttons.addStretch(1)
+        buttons.addWidget(self._go)
+        layout.addSpacing(4)
+        layout.addLayout(buttons)
+        updater.changed.connect(self._show)
+        self.finished.connect(lambda _result: updater.changed.disconnect(self._show))
+        self._show()
+        self._go.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _show(self) -> None:
+        working = self._updater.busy in ("downloading", "starting")
+        self._bar.setVisible(working)
+        self._bar.setValue(self._updater.progress)
+        self._status.setVisible(working or bool(self._updater.error))
+        self._status.setText(self._updater.text())
+        set_kind(self._status, self._updater.kind())
+        self._go.setEnabled(not self._updater.busy)
+        if self._here and self._updater.error:
+            self._go.setText("Try again")
+        self._later.setText("Cancel" if working else "Later")
+        self._later.setEnabled(self._updater.busy != "starting")
+        self.layout().activate()
+        self.adjustSize()
+
+    def _on_go(self) -> None:
+        if self._here:
+            self._updater.install()
+        else:
+            QDesktopServices.openUrl(QUrl(RELEASES_PAGE))
+            self.accept()
+
+    def _on_later(self) -> None:
+        if self._updater.busy == "downloading":
+            self._updater.cancel()
+        else:
+            self.reject()
+
+    def reject(self):
+        self._updater.cancel()
+        super().reject()
 
 
 class KeyChip(QPushButton):

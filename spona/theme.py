@@ -39,6 +39,8 @@ QToolButton#chip {{ background: {BACKGROUND}; border: 1px solid {BORDER}; border
 QToolButton#chip:hover {{ border-color: #3a3d44; color: {TEXT}; }}
 QToolButton#chip:checked {{ background: {ACCENT_TINT}; border-color: {ACCENT}; color: {TEXT}; }}
 QToolButton#chip:checked:hover {{ background: #20332a; }}
+QToolButton#update {{ background: {ACCENT_TINT}; color: {ACCENT}; font-weight: 600; }}
+QToolButton#update:hover {{ background: #20332a; }}
 QPushButton#capture {{ background: {ACCENT}; color: {ACCENT_DARK}; border: none; border-radius: 10px; padding: 8px 18px 8px 14px; font-weight: 600; }}
 QPushButton#capture:hover {{ background: #5be69c; }}
 QPushButton#capture:pressed {{ background: #2fc472; }}
@@ -77,6 +79,14 @@ QDialog QPushButton#key:hover {{ border-color: {ACCENT}; }}
 QDialog QPushButton#key:focus {{ border-color: #4a4e56; }}
 QDialog QPushButton#key[recording="true"] {{ border-color: {ACCENT}; color: {ACCENT}; background: {ACCENT_TINT}; }}
 QDialog QPushButton#key[empty="true"] {{ color: {MUTED}; }}
+QDialog QPushButton#primary:disabled {{ background: #22332a; color: #5d7a69; }}
+QTextBrowser#notes {{ background: {BACKGROUND}; border: none; border-radius: 8px; padding: 6px 8px; }}
+QProgressBar {{ background: #34373d; border: none; border-radius: 2px; max-height: 4px; min-height: 4px; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
+QScrollBar:vertical {{ width: 6px; background: transparent; }}
+QScrollBar::handle:vertical {{ background: #33363c; border-radius: 3px; min-height: 30px; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ width: 0; height: 0; }}
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: none; }}
 QLabel#section {{ color: {TEXT}; font-weight: 600; }}
 QLabel#status {{ color: {MUTED}; padding: 8px 10px; border-radius: 8px; background: {BACKGROUND}; }}
 QLabel#status[kind="ok"] {{ color: {ACCENT}; }}

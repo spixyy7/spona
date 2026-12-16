@@ -12,7 +12,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QByteArray, QSize, QStandardPaths, Qt, QThreadPool, QTimer, QUrl
 from PySide6.QtGui import QActionGroup, QDesktopServices, QDrag, QGuiApplication, QImageReader, QKeySequence, QPixmap, QShortcut
-from PySide6.QtWidgets import QFileDialog, QFrame, QHBoxLayout, QMainWindow, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QMainWindow, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from . import __version__
 from .adb import Adb, Device, UnlockOutcome, find_adb, normalize_address
@@ -26,6 +26,7 @@ from .dialogs import (
     SecretDialog,
     SettingsDialog,
     ShortcutsDialog,
+    UpdateDialog,
 )
 from .keybinds import PORTABLE, Keybinds
 from .link import MAX_PAYLOAD, Link
@@ -55,6 +56,7 @@ from .undo import (
     put_back,
     recycle,
 )
+from .updates import Updater
 from .workers import (
     CallTask,
     CaptureSignals,
@@ -420,6 +422,10 @@ class MainWindow(QMainWindow):
         self._shot_signals = ShotSignals(self)
         self._shot_signals.ready.connect(self._on_shot_ready)
         self._shot_signals.failed.connect(self._on_shot_failed)
+        self._updater = Updater(self)
+        self._updater.changed.connect(self._show_update)
+        self._updater.found.connect(self._on_update_found)
+        self._updater.closing.connect(lambda: QTimer.singleShot(600, QApplication.quit))
         QGuiApplication.clipboard().dataChanged.connect(self._on_pc_clipboard)
         self._build_ui()
         self._bind_shortcuts()
@@ -438,6 +444,7 @@ class MainWindow(QMainWindow):
             self._link.start()
         self._refresh_devices()
         self._update_pcs()
+        self._updater.set_automatic(bool(settings.get("auto_update", True)))
 
     def _build_ui(self) -> None:
         root = QWidget()
@@ -474,6 +481,11 @@ class MainWindow(QMainWindow):
         top_layout.addWidget(self._adb_button)
         top_layout.addWidget(self._path_button)
         top_layout.addWidget(self._change_button)
+        self._update_button = tool_button(Glyph.UPDATE, "", self.open_update, text="Update")
+        self._update_button.setIcon(glyph_icon(Glyph.UPDATE, ACCENT))
+        self._update_button.setObjectName("update")
+        self._update_button.hide()
+        top_layout.addWidget(self._update_button)
         top_layout.addWidget(tool_button(Glyph.SETTINGS, "Settings", self.open_settings))
 
         self._viewer = ImageView(framed=True)
@@ -1861,6 +1873,7 @@ class MainWindow(QMainWindow):
             "delete_mode": self._settings.get("delete_mode", "ask"),
             "clipboard_sync": self._clip_mode,
             "copy_layout": self._copy_layout,
+            "auto_update": self._settings.get("auto_update", True),
         }
         values.update(self._pc)
         network = {
@@ -1871,7 +1884,14 @@ class MainWindow(QMainWindow):
         }
         pcs = {"status": self._pc_status_text()}
         dialog = SettingsDialog(
-            values, self._on_setting_changed, self._fullscreen or self, network, pcs, self.open_shortcuts
+            values,
+            self._on_setting_changed,
+            self._fullscreen or self,
+            network,
+            pcs,
+            self.open_shortcuts,
+            self._updater,
+            self.open_update,
         )
         self._settings_dialog = dialog
         dialog.exec()
@@ -1882,6 +1902,25 @@ class MainWindow(QMainWindow):
         dialog = ShortcutsDialog(self._keys, parent or self._fullscreen or self)
         dialog.exec()
         dialog.deleteLater()
+
+    def open_update(self) -> None:
+        if self._updater.release is None:
+            return
+        dialog = UpdateDialog(self._updater, self._fullscreen or self)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def _show_update(self) -> None:
+        release = self._updater.release
+        self._update_button.setVisible(release is not None)
+        if release is not None:
+            self._update_button.setToolTip(f"Spona {release.version} is out. You have {self._updater.current}")
+
+    def _on_update_found(self) -> None:
+        version = self._updater.release.version
+        if self._settings.get("update_told") != version:
+            self._settings.set("update_told", version)
+            self._notify(f"Spona {version} is out", "ok", 6000, ("Update", self.open_update))
 
     def _on_setting_changed(self, key: str, value) -> None:
         if key == "phone_shots":
@@ -1895,6 +1934,9 @@ class MainWindow(QMainWindow):
             self._set_copy_layout(value)
         elif key in PC_DEFAULTS:
             self._set_pc_option(key, value)
+        elif key == "auto_update":
+            self._settings.set(key, bool(value))
+            self._updater.set_automatic(bool(value))
         elif key == "tailscale_enabled":
             self._settings.set(key, bool(value))
             self._sync_network()

@@ -78,33 +78,38 @@ You can also connect a phone that is already listening by typing its Tailscale a
 <img src="docs/marker.png" width="760" alt="Marker toolbar in fullscreen">
 </div>
 
-## Getting started
+## Install
 
-You need:
+1. Download **Spona-Setup** from the [newest release](https://github.com/spixyy7/spona/releases/latest) and run it. It installs only for you, so Windows doesn't ask for an administrator. If Windows says it doesn't know the publisher, click **More info → Run anyway**.
+2. Get **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)**. Spona finds `adb` on `PATH`, in `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or in the usual SDK folders. If it is somewhere else, click **Find adb.exe** in the app.
+3. Turn on **USB debugging** in the phone's Developer options.
 
-1. **Python 3.10+**
-2. **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)**. Spona finds `adb` on `PATH`, in `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or in the usual SDK folders. If it is somewhere else, click **Find adb.exe** in the app.
-3. **USB debugging** turned on in the phone's Developer options
+Spona is in the Start menu and, if you want, on the desktop. To keep it on the taskbar, right-click it there while it is open and pick **Pin to taskbar**.
 
-Clone or download this repository, then install it from its folder:
+The first time you capture, Spona asks where to save screenshots and remembers your choice. You can change it later with **Change** in the top bar.
+
+### Updates
+
+Spona looks for a new version when it starts and every six hours. When there is one, **Update** shows up in the top bar: click it, read what is new and press **Update now**. Spona downloads the installer, checks it against the SHA-256 that GitHub lists for it, closes, updates and opens again. If it doesn't close by itself within a few seconds, the installer closes it by force.
+
+**Settings → Updates** shows your version, has a **Check now** button and can turn the automatic check off. You can also run a newer installer yourself, even while Spona is open.
+
+### Uninstall
+
+**Windows Settings → Apps → Installed apps → Spona → Uninstall**, or right-click Spona in the Start menu. It closes Spona if it is open. At the end it asks if your settings and saved PINs should go too. Your screenshots always stay.
+
+### Run it from source
+
+You need Python 3.10+ and the two things above (adb and USB debugging). In the repository's folder:
 
 ```bash
 pip install .
 spona
 ```
 
-`pip install .` adds a `spona` command that opens the app without a console window. Use `pip install -e .` instead if you want your own changes to apply right away.
+`pip install .` adds a `spona` command that opens the app without a console window. Use `pip install -e .` instead if you want your own changes to apply right away. To run it without installing, use `pip install -r requirements.txt` and then `python -m spona`, or double-click `Spona.pyw`.
 
-To run it without installing:
-
-```bash
-pip install -r requirements.txt
-python -m spona
-```
-
-On Windows you can also double-click `Spona.pyw`.
-
-The first time you capture, Spona asks where to save screenshots and remembers your choice. You can change it later with **Change** in the top bar.
+A copy that runs from source tells you about new versions, but doesn't replace itself.
 
 ## Keyboard shortcuts
 
@@ -155,6 +160,7 @@ Spona is a thin layer over standard `adb` commands:
 | Delete on the phone (Move to PC, PC + phone delete) | `content delete` on MediaStore, then `rm` |
 | Undo a delete | moves the file back out of the Recycle Bin; on the phone `adb push` and a media scan, so it shows in the gallery right away |
 | Delete a file another app keeps open | Windows Restart Manager names the app, then Spona closes only that app's handles to the file and moves it to the Recycle Bin |
+| Updates | asks GitHub for this repository's newest release, downloads its installer, compares the SHA-256 and runs it |
 | Tailscale | `adb tcpip 5555` once over USB, then `adb connect <tailscale-ip>:5555`; peers come from `tailscale status --json` |
 | PCs | each Spona listens on its Tailscale address (TCP port 47615) and connects to the other PCs of the same account listed by `tailscale status --json`. Messages are small JSON headers, images go as files checked with SHA-1, and each one is sent to a PC once |
 | Clipboard sync | pushes a small helper (`helper/ClipHelper.java`, built to `spona/clip_helper.dex`) to `/data/local/tmp` and runs it with `app_process` as the shell user. It listens for clipboard changes on the phone and sets the text Spona sends, all over one `adb shell` pipe |
@@ -175,7 +181,7 @@ Spona never writes inside its own folder. Everything it stores is local:
 | Copies for undo, only for drives without a Recycle Bin, removed when Spona closes | `%TEMP%\Spona\undo` |
 | Screenshots | `Pictures\Spona`, or the folder you pick |
 
-Spona itself sends nothing anywhere outside your own devices. With Tailscale, adb talks to your phone over your own tailnet. Clipboard sync is off until you turn it on, and copied text only travels between the PC and your own phones through adb. Sharing with PCs only reaches PCs on your own Tailscale account; turn it off in **Settings → Other PCs**. Files that arrive from another PC for the clipboard are kept in `%TEMP%\Spona\received` and cleaned up after a few hours.
+Spona sends nothing about you anywhere outside your own devices. To look for updates it asks GitHub for the newest release; GitHub sees your IP address and Spona's version, as with any download. Turn it off in **Settings → Updates**. With Tailscale, adb talks to your phone over your own tailnet. Clipboard sync is off until you turn it on, and copied text only travels between the PC and your own phones through adb. Sharing with PCs only reaches PCs on your own Tailscale account; turn it off in **Settings → Other PCs**. Files that arrive from another PC for the clipboard are kept in `%TEMP%\Spona\received` and cleaned up after a few hours.
 
 ## Project layout
 
@@ -203,6 +209,7 @@ spona/
 ├── filelocks.py     finds and frees files other apps keep open
 ├── vault.py         encrypted PIN storage
 ├── settings.py      settings file
+├── updates.py       looks for a new version and starts its installer
 ├── theme.py         colors and styles
 ├── icons.py         icons and app icon
 ├── widgets.py       small shared widgets
@@ -210,9 +217,24 @@ spona/
 helper/
 ├── ClipHelper.java  clipboard helper that runs on the phone
 └── build.py         rebuilds clip_helper.dex (needs a JDK and the Android SDK)
+packaging/
+├── build.py         builds the installer
+├── spona.spec       Spona.exe (PyInstaller)
+└── spona.iss        installer and uninstaller (Inno Setup)
+tests/
+└── test_updates.py  python -m unittest discover tests
 ```
 
 To rebuild the clipboard helper after changing it, set `ANDROID_HOME` (and `JAVA_HOME` if `javac` is not on `PATH`) and run `python helper/build.py`.
+
+To build the installer, get Inno Setup 6 (`winget install JRSoftware.InnoSetup`), then:
+
+```bash
+pip install -r packaging/requirements.txt
+python packaging/build.py
+```
+
+It writes `dist/Spona-Setup-<version>.exe`. The version is in `spona/__init__.py`. A release needs a tag like `v0.6.1` and that file attached, with its name unchanged: that is what Spona looks for.
 
 ## License
 
