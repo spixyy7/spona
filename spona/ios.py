@@ -20,6 +20,7 @@ from PySide6.QtGui import QColorSpace, QImage
 from .adb import CREATE_NO_WINDOW, PNG_SIGNATURE, AdbError, Device, ScreenState, UnlockOutcome
 from .jobs import end_with_spona
 from .settings import APP_NAME, config_directory
+from .wpd import delete_pictures
 
 PREFIX = "iphone-"
 IOS_EXECUTABLE = "ios.exe" if sys.platform == "win32" else "ios"
@@ -33,6 +34,7 @@ NEWEST = 6
 FILE_LIMIT = 80 * 1024 * 1024
 CAMERA_FOLDER = "/DCIM"
 TRUST_TRIES = 40
+DELETE_WAIT = 6.0
 DEVELOPER_MODE_OFF = "turn on Developer Mode on the iPhone: Settings › Privacy & Security › Developer Mode"
 
 AFC_MAGIC = b"CFA6LPAA"
@@ -179,7 +181,7 @@ def _trust_context(record: dict) -> ssl.SSLContext:
 
 
 class Files:
-    """The phone's camera folder, read over AFC. Nothing is ever written or deleted there."""
+    """The phone's camera folder, read over AFC. Nothing is ever written or deleted this way (wpd.py deletes)."""
 
     def __init__(self, connection):
         self._connection = connection
@@ -343,6 +345,10 @@ class Phone:
             return self._guarded(lambda: self._open_files().info(path))[0]
         except FileNotFoundError:
             return -1
+
+    def holds_screenshot(self, path: str) -> bool:
+        head = self._guarded(lambda: self._open_files().read(path, 24))
+        return is_screenshot(png_size(head), self.screen)
 
     def newest_screenshots(self) -> list[tuple[str, int, int]]:
         if time.monotonic() - self._listed_at >= LIST_EVERY:
@@ -630,8 +636,26 @@ class IPhones:
     def read_file(self, serial: str, path: str) -> bytes:
         return plain_png(self._phone(serial).read(path))
 
-    def delete_files(self, _serial: str, _paths: list[str]) -> int:
-        return 0
+    def delete_files(self, serial: str, paths: list[str]) -> int:
+        """Asked of the phone through Windows (wpd.py), so Photos forgets them too. Only a file whose name and size are
+        both the ones it has now is deleted, and one counts as deleted once it is gone from the camera folder."""
+        phone = self._phone(serial)
+        sizes = {path: phone.size(path) for path in paths}
+        there = {path: size for path, size in sizes.items() if size > 0}
+        if not all(phone.holds_screenshot(path) for path in there):
+            raise IPhoneError("another photo has that name by now, nothing was deleted")
+        if not there:
+            return len(paths)
+        delete_pictures(str(phone.value("SerialNumber") or ""), there)
+        end = time.monotonic() + DELETE_WAIT
+        while True:
+            left = sum(phone.size(path) > 0 for path in there)
+            if not left or time.monotonic() > end:
+                return len(paths) - left
+            time.sleep(0.2)
+
+    def restore_files(self, _serial: str, _items: list[tuple[str, str]]) -> int:
+        raise IPhoneError("a deleted screenshot can't be put back on an iPhone")
 
     def unlock(self, serial: str, _secret: str | None) -> UnlockOutcome:
         if not self.screen_state(serial).locked:

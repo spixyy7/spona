@@ -66,6 +66,4 @@ class Phones:
         return self._of(serial).delete_files(serial, paths)
 
     def restore_files(self, serial: str, items: list[tuple[str, str]]) -> int:
-        if is_iphone(serial):
-            return 0
         return self._of(serial).restore_files(serial, items)

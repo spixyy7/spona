@@ -15,9 +15,11 @@ from unittest import mock
 
 from PySide6.QtCore import QBuffer, QByteArray, QCoreApplication, QSize
 from PySide6.QtGui import QColor, QColorSpace, QImage
+from PySide6.QtWidgets import QApplication, QPushButton
 
-from spona import ios
+from spona import ios, wpd
 from spona.adb import AdbError, Device
+from spona.dialogs import DeleteDialog
 from spona.phones import Phones
 from spona.workers import PhoneScreenshotWatcher, grab_screen
 
@@ -170,7 +172,7 @@ class Reading(unittest.TestCase):
 class Talking(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.app = QCoreApplication.instance() or QCoreApplication([])
+        cls.app = QCoreApplication.instance() or QApplication([])
 
     def setUp(self):
         self.phone = FakePhone()
@@ -234,11 +236,56 @@ class Talking(unittest.TestCase):
         self.assertEqual(QImage(came[0][1]).depth(), 32)
         self.assertEqual(len(self.phone.files), 3)
 
+    def test_deleting_asks_the_phone_itself_and_only_for_screenshots(self):
+        photo, shot, other = "/DCIM/100APPLE/IMG_0001.PNG", "/DCIM/100APPLE/IMG_0002.PNG", "/DCIM/100APPLE/IMG_0003.PNG"
+        self.phone.files.update({photo: (png(90, 90), 1000), shot: (png(), 2000), other: (png(), 2001)})
+        self.iphones.start()
+        wait_for(self.iphones.devices)
+        phones, asked = Phones(None, self.iphones), []
+
+        def windows(_serial_number, sizes):
+            asked.append(sizes)
+            for path in sizes:
+                del self.phone.files[path]
+
+        with mock.patch.object(ios, "delete_pictures", windows):
+            size = len(self.phone.files[shot][0])
+            self.assertEqual(phones.delete_files(SERIAL, [shot]), 1)
+            self.assertEqual(asked, [{shot: size}])
+            self.assertEqual(phones.delete_files(SERIAL, [shot]), 1, "gone already: nothing is asked again")
+            with self.assertRaises(AdbError):
+                phones.delete_files(SERIAL, [photo, other])
+        self.assertEqual((len(asked), sorted(self.phone.files)), (1, [photo, other]))
+        with mock.patch.object(ios, "delete_pictures", lambda *_: None), mock.patch.object(ios, "DELETE_WAIT", 0.3):
+            self.assertEqual(phones.delete_files(SERIAL, [other]), 0, "said yes, but it is still there")
+        with mock.patch.object(wpd.CameraFolder, "__init__", side_effect=wpd.DeleteError(wpd.NOT_SEEN)), self.assertRaises(AdbError):
+            phones.delete_files(SERIAL, [other])
+        with self.assertRaises(AdbError):
+            phones.restore_files(SERIAL, [("C:/shot.png", shot)])
+
+    def test_windows_shows_the_newest_first(self):
+        names = ["202611_a", "202612_b", "202612_a", "202509_a"]
+        self.assertEqual(sorted(names, key=wpd.folder_order), ["202612_a", "202612_b", "202611_a", "202509_a"])
+        self.assertEqual(sorted(["100APPLE", "135APPLE"], key=wpd.folder_order), ["135APPLE", "100APPLE"])
+        self.assertEqual(list(wpd.from_both_ends(list("abcde"))), list("aebdc"))
+        self.assertEqual(list(wpd.from_both_ends(list("ab"))), list("ab"))
+        folder = object.__new__(wpd.CameraFolder)
+        things = {"o1": ("IMG_0001.PNG", 10), "o2": ("IMG_0001.PNG", 20), "o3": ("IMG_0002.PNG", 30)}
+        folder._newest_first, folder._name_and_size = lambda: iter(things), things.get
+        self.assertEqual(folder.find({("IMG_0001.PNG", 20): "a", ("IMG_0002.PNG", 31): "b"}), {"a": "o2"}, "the name and the size")
+
+    def test_either_answer_can_be_given_for_screenshots_of_this_pc_only(self):
+        for on_phone in (0, 2):
+            dialog = DeleteDialog(3, on_phone, ["iPhone", "Phone"][:on_phone])
+            both = next(button for button in dialog.findChildren(QPushButton) if button.text() == "PC + phone")
+            self.assertTrue(both.isEnabled())
+            both.click()
+            self.assertEqual(dialog.choice, "both")
+
     def test_what_an_iphone_does_not_do(self):
         self.iphones.start()
         wait_for(self.iphones.devices)
         phones = Phones(None, self.iphones)
-        self.assertEqual(phones.delete_files(SERIAL, ["/DCIM/100APPLE/IMG_0001.PNG"]), 0)
         with self.assertRaises(AdbError):
             phones.sleep(SERIAL)
         with self.assertRaises(AdbError):

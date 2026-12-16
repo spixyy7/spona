@@ -82,6 +82,7 @@ class DeleteDialog(StyledDialog):
         title.setObjectName("dialogTitle")
         where = ", ".join(devices) or "the phone"
         if not on_phone:
+            # (Pictures taken with Capture never were on a phone. Both answers do the same then, and either may be remembered.)
             detail = "Only on this PC, so it goes to the Recycle Bin." if count == 1 else "Only on this PC, so they go to the Recycle Bin."
         elif count == 1:
             detail = f"Also on {where}.\nPC: Recycle Bin. Phone: deleted for good."
@@ -103,8 +104,7 @@ class DeleteDialog(StyledDialog):
         both.setObjectName("danger")
         both.clicked.connect(lambda: self._choose("both"))
         if not on_phone:
-            both.setEnabled(False)
-            both.setToolTip("Not on a phone: screenshots taken with Capture are saved only on this PC")
+            both.setToolTip("Nothing to delete on a phone here: screenshots taken with Capture are saved only on this PC")
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
         buttons.addWidget(cancel)
@@ -171,7 +171,7 @@ class SettingsDialog(StyledDialog):
             "Screenshots taken on the phone",
             PHONE_SHOT_MODES,
             values.get("phone_shots", "phone"),
-            "An iPhone always keeps its screenshots: Spona deletes nothing on it.",
+            "From an iPhone they are only copied. Delete one here with PC + phone and it goes from the iPhone too.",
         )
         self._scope_section(phones, "shots_phones", "From", values.get("shots_phones"), known)
         self._section(

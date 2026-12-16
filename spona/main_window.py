@@ -860,7 +860,7 @@ class MainWindow(QMainWindow):
                 pass
             return
         iphone = device is not None and device.iphone
-        if not moved and not iphone:
+        if not moved:
             self._origins.remember(path, device.identity if device is not None else serial, remote, name)
         self._loader.remember(path, QPixmap.fromImage(image))
         busy_drawing = self._fullscreen is not None and self._fullscreen.marker_active()

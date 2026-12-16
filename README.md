@@ -40,7 +40,8 @@ A small, fast desktop app built on `adb`, and on `go-ios` for iPhones. Plug in a
 **iPhone** (over USB)
 - It shows up next to the Android phones. Capture, <kbd>F5</kbd>, Auto-receive and Auto-copy work the same way
 - Auto-receive gets a screenshot once the iPhone has saved it: that is when its small preview in the corner is gone (swipe it away to be faster)
-- Spona deletes nothing on an iPhone, so **Move to PC** only copies from it, and it can't be unlocked or locked from the PC. Clipboard sync and Tailscale don't work with it yet
+- **Move to PC** only copies from an iPhone. Delete a screenshot in Spona with **PC + phone** and it goes from the iPhone too, if Auto-receive brought it. There is no undo on the iPhone itself, and with iCloud Photos on the iPhone may refuse
+- It can't be unlocked or locked from the PC. Clipboard sync and Tailscale don't work with it yet
 
 **Tailscale setup** (needs [Tailscale](https://tailscale.com) on the PC and on the phone)
 1. Plug the phone in with USB once
@@ -178,6 +179,7 @@ Spona is a thin layer over standard `adb` commands:
 | Clipboard sync | pushes a small helper (`helper/ClipHelper.java`, built to `spona/clip_helper.dex`) to `/data/local/tmp` and runs it with `app_process` as the shell user. It listens for clipboard changes on the phone and sets the text Spona sends, all over one `adb shell` pipe |
 | iPhone: find it, its name, locked or not | Apple's own service on Windows (usbmuxd, port 27015) and lockdown, with the trust the phone gave this PC |
 | iPhone: auto-receive | looks at the newest PNG files in the camera folder over AFC and takes those that are as large as its screen. Read only |
+| iPhone: delete | asks the iPhone through Windows Portable Devices, as File Explorer does, so Photos forgets the picture too. Only a screenshot whose name and size are both the same |
 | iPhone: screenshot | [go-ios](https://github.com/danielpaulus/go-ios) (`ios.exe`, bundled): `ios tunnel start --userspace` while an iPhone is connected, then `ios screenshot`. It listens only on this PC (127.0.0.1) and ends with Spona |
 
 > [!NOTE]
@@ -207,6 +209,7 @@ spona/
 ├── main_window.py   main window and app logic
 ├── adb.py           adb wrapper: devices, screenshots, screen state, unlock, network mode
 ├── ios.py           iPhones: devices, screenshots, new shots in the camera folder
+├── wpd.py           deletes a screenshot on an iPhone through Windows
 ├── phones.py        Android phones and iPhones behind one set of calls
 ├── jobs.py          helper programs that end with Spona
 ├── tailscale.py     lists phones and PCs on your tailnet
