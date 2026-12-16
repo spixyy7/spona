@@ -360,7 +360,7 @@ class DeviceBar(QWidget):
         if device.manufacturer or device.model:
             details.append(f"Model: {' '.join(part for part in (device.manufacturer, device.model) if part)}")
         if device.android:
-            details.append(f"Android {device.android}")
+            details.append(f"{device.system} {device.android}")
         if not device.remote:
             details.append(f"Serial: {device.serial}")
         details.append(f"Status: {state_text(device)}")
@@ -371,7 +371,7 @@ class DeviceBar(QWidget):
         if device.ready:
             details.append("")
             details.append("Click: include or exclude from captures")
-            details.append("Right-click: unlock, lock, capture only this one")
+            details.append("Right-click: capture only this one" if device.iphone else "Right-click: unlock, lock, capture only this one")
         chip.setToolTip("\n".join(details))
         chip.blockSignals(False)
 
@@ -451,8 +451,9 @@ class DeviceBar(QWidget):
                 menu.exec(position)
             return
         menu.addAction(glyph_icon(Glyph.CAMERA, size=16), "Capture only this phone", lambda: self.capture_only.emit(serial))
-        menu.addAction(glyph_icon(Glyph.UNLOCK, size=16), "Unlock", lambda: self.unlock_requested.emit(serial))
-        menu.addAction(glyph_icon(Glyph.LOCK, size=16), "Lock (screen off)", lambda: self.lock_requested.emit(serial))
+        if not device.iphone:
+            menu.addAction(glyph_icon(Glyph.UNLOCK, size=16), "Unlock", lambda: self.unlock_requested.emit(serial))
+            menu.addAction(glyph_icon(Glyph.LOCK, size=16), "Lock (screen off)", lambda: self.lock_requested.emit(serial))
         menu.addSeparator()
         menu.addAction("Select only this one", lambda: self._select_only(serial))
         menu.addAction("Select all phones", self._select_all)

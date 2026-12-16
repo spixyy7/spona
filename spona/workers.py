@@ -72,7 +72,7 @@ class DeviceMonitor(QThread):
             state = self._adb.screen_state(device.serial)
         except AdbError:
             return device
-        return replace(device, screen_on=state.awake, locked=state.locked)
+        return replace(device, screen_on=None if device.iphone else state.awake, locked=state.locked)
 
     def poke(self):
         self._wakeup.set()

@@ -12,7 +12,9 @@ from .settings import APP_NAME, Settings
 from .theme import apply_theme
 from .updates import INSTALLED
 
-INSTANCE_KEY = "spona-adb-tool-instance"
+# A copy to try things with runs beside the installed Spona: SPONA_TEST is its name, APPDATA its own settings.
+TEST = os.environ.get("SPONA_TEST", "")
+INSTANCE_KEY = "spona-adb-tool-instance" + TEST
 
 
 def _bring_to_front(server: QLocalServer, window: MainWindow) -> None:
@@ -44,6 +46,8 @@ def main() -> int:
     apply_theme(app)
     app.setWindowIcon(app_icon())
     window = MainWindow(Settings())
+    if TEST:
+        window.setWindowTitle(f"{APP_NAME}  ·  {TEST}")
     server = QLocalServer(window)
     QLocalServer.removeServer(INSTANCE_KEY)
     server.listen(INSTANCE_KEY)

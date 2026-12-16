@@ -32,6 +32,8 @@ from .keybinds import PORTABLE, Keybinds
 from .link import MAX_PAYLOAD, Link
 from .sharing import FILE_LIMIT, TEXT_LIMIT, Blobs, PrepareSignals, PrepareTask, clipboard_payload, digest, inside, tidy_folder
 from .origins import PhoneOrigins
+from .ios import IPhones, find_ios
+from .phones import Phones
 from .gallery import Gallery
 from .icons import Glyph, glyph_icon
 from .collage import COPY_LAYOUTS, LAYOUT_NAMES
@@ -98,6 +100,8 @@ RELAY_FOLDER = Path(tempfile.gettempdir()) / APP_NAME / "relay"
 REQUEST_SECONDS = 45.0
 SHOT_MEMORY_SECONDS = 1800.0
 CLIP_REPEAT_SECONDS = 3.0
+SCOPE_KEYS = ("shots_phones", "clipboard_phones")
+KNOWN_PHONES = 16
 FILE_PATTERN = re.compile(r"^Screenshot_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(?P<device>.+?)(?:_\d+)?$")
 
 
@@ -139,6 +143,7 @@ def phone_entry(device: Device) -> dict:
         "name": device.name,
         "model": device.model,
         "maker": device.manufacturer,
+        "system": device.system,
         "android": device.android,
         "screen": device.screen_on,
         "locked": device.locked,
@@ -161,6 +166,7 @@ def remote_device(peer, phone: dict) -> Device:
         hardware_serial=identity,
         via=peer.name,
         owner=peer.id,
+        system="iOS" if phone.get("system") == "iOS" else "Android",
     )
 
 
@@ -296,7 +302,8 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(APP_NAME)
         self.setMinimumSize(600, 620)
         self._settings = settings
-        self._adb: Adb | None = None
+        self._adb: Phones | None = None
+        self._has_adb = False
         self._adb_error: str | None = None
         self._monitor: DeviceMonitor | None = None
         self._devices: list[Device] = []
@@ -362,6 +369,7 @@ class MainWindow(QMainWindow):
         self._clip_mode = self._settings.get("clipboard_sync", "off")
         if self._clip_mode not in CLIP_MODE_KEYS:
             self._clip_mode = "off"
+        self._scopes = {key: self._read_scope(settings.get(key)) for key in SCOPE_KEYS}
         self._clip_errors: dict[str, str] = {}
         self._clip_announce = False
         self._clip_too_long = False
@@ -377,6 +385,7 @@ class MainWindow(QMainWindow):
         self._copy_jobs: dict[int, tuple[int, str, int, bool, str]] = {}
         self._local_devices: list[Device] = []
         self._clip_source = "user"
+        self._clip_phone = ""
         self._clip_timer = QTimer(self)
         self._clip_timer.setSingleShot(True)
         self._clip_timer.setInterval(120)
@@ -697,28 +706,28 @@ class MainWindow(QMainWindow):
     def _start_adb(self, preferred: str | None = None) -> None:
         self._stop_workers()
         path = find_adb(preferred or self._settings.get("adb_path"))
-        self._adb = Adb(path) if path else None
+        android = Adb(path) if path else None
+        self._has_adb = android is not None
+        self._adb = Phones(android, IPhones(find_ios(os.environ.get("SPONA_IOS"))))
         self._adb_error = None
         if path and preferred:
             self._settings.set("adb_path", path)
-        if self._adb is not None:
-            self._monitor = DeviceMonitor(self._adb, parent=self)
-            self._monitor.devices_changed.connect(self._on_devices)
-            self._monitor.failed.connect(self._on_adb_failed)
-            self._monitor.start()
-            self._receiver = PhoneScreenshotWatcher(self._adb, self._gallery.thumb_bound(), parent=self)
-            self._receiver.received.connect(self._on_received)
-            self._receiver.failed.connect(self._on_receive_failed)
-            self._receiver.start()
-            self._reconnector = NetworkReconnector(self._adb, parent=self)
+        self._monitor = DeviceMonitor(self._adb, parent=self)
+        self._monitor.devices_changed.connect(self._on_devices)
+        self._monitor.failed.connect(self._on_adb_failed)
+        self._monitor.start()
+        self._receiver = PhoneScreenshotWatcher(self._adb, self._gallery.thumb_bound(), parent=self)
+        self._receiver.received.connect(self._on_received)
+        self._receiver.failed.connect(self._on_receive_failed)
+        self._receiver.start()
+        if android is not None:
+            self._reconnector = NetworkReconnector(android, parent=self)
             self._reconnector.start()
             if CLIP_HELPER.is_file():
-                self._clip_bridge = ClipboardBridge(self._adb, CLIP_HELPER, self)
+                self._clip_bridge = ClipboardBridge(android, CLIP_HELPER, self)
                 self._clip_bridge.received.connect(self._on_phone_clipboard)
                 self._clip_bridge.ready.connect(self._on_clipboard_ready)
                 self._clip_bridge.failed.connect(self._on_clipboard_failed)
-        else:
-            self._first_scan = False
         self._update_status()
         self._sync_receiver()
         self._sync_network()
@@ -738,13 +747,16 @@ class MainWindow(QMainWindow):
             self._clip_bridge.stop()
             self._clip_bridge.deleteLater()
             self._clip_bridge = None
+        if self._adb is not None:
+            self._adb.stop()
+            self._adb = None
 
     def _sync_receiver(self) -> None:
         if self._receiver is None:
             return
         folder = self._settings.save_dir
         local_on = self._phone_mode != "phone" and folder is not None
-        chosen = {device.serial for device in self._device_bar.selected() if not device.remote}
+        chosen = {device.serial for device in self._sharing("shots_phones") if not device.remote}
         targets = {}
         for device in self._devices:
             if device.remote or not device.ready:
@@ -755,8 +767,47 @@ class MainWindow(QMainWindow):
             if not mine and not modes:
                 continue
             everyone = modes + ([self._phone_mode] if mine else [])
-            targets[device.serial] = (folder if mine else RELAY_FOLDER, all(mode == "move" for mode in everyone))
+            move = not device.iphone and all(mode == "move" for mode in everyone)
+            targets[device.serial] = (folder if mine else RELAY_FOLDER, move)
         self._receiver.configure(targets)
+
+    @staticmethod
+    def _read_scope(value) -> set[str] | None:
+        return {item for item in value if isinstance(item, str)} if isinstance(value, list) else None
+
+    def _sharing(self, key: str) -> list[Device]:
+        """The connected phones this is on for: all of them, or the ones picked in Settings."""
+        chosen = self._scopes[key]
+        return [device for device in self._devices if device.ready and (chosen is None or device.identity in chosen)]
+
+    def _clipboard_phones(self) -> list[Device]:
+        return [device for device in self._sharing("clipboard_phones") if not device.iphone]
+
+    def _set_scope(self, key: str, value) -> None:
+        self._scopes[key] = self._read_scope(value)
+        self._settings.set(key, sorted(self._scopes[key]) if self._scopes[key] is not None else None)
+        self._sync_receiver()
+        self._sync_clipboard()
+        self._sync_wants()
+
+    def _known_phones(self) -> list[dict]:
+        found = self._settings.get("known_phones")
+        return [
+            {"id": item["id"], "name": str(item.get("name") or "Phone"), "system": str(item.get("system") or "Android")}
+            for item in (found if isinstance(found, list) else [])
+            if isinstance(item, dict) and isinstance(item.get("id"), str)
+        ]
+
+    def _remember_phones(self) -> None:
+        known = self._known_phones()
+        now = {
+            device.identity: {"id": device.identity, "name": device.name, "system": device.system}
+            for device in self._devices
+            if device.ready
+        }
+        updated = [now.pop(item["id"], item) for item in known] + list(now.values())
+        if updated != known:
+            self._settings.set("known_phones", updated[-KNOWN_PHONES:])
 
     def _toggle_auto_receive(self, checked: bool = False) -> None:
         if self._receive_button.isChecked():
@@ -808,7 +859,8 @@ class MainWindow(QMainWindow):
             except OSError:
                 pass
             return
-        if not moved:
+        iphone = device is not None and device.iphone
+        if not moved and not iphone:
             self._origins.remember(path, device.identity if device is not None else serial, remote, name)
         self._loader.remember(path, QPixmap.fromImage(image))
         busy_drawing = self._fullscreen is not None and self._fullscreen.marker_active()
@@ -817,7 +869,7 @@ class MainWindow(QMainWindow):
             self._show_paths([path], flash=True)
         if moved:
             prefix = f"Moved from {name}"
-        elif self._phone_mode == "move":
+        elif self._phone_mode == "move" and not iphone:
             prefix = f"From {name}  ·  couldn't delete it on the phone"
         else:
             prefix = f"From {name}"
@@ -846,9 +898,9 @@ class MainWindow(QMainWindow):
             return
         serials = set()
         if self._clip_mode != "off":
-            serials |= {device.serial for device in self._device_bar.selected() if not device.remote}
+            serials |= {device.serial for device in self._clipboard_phones() if not device.remote}
         for device in self._devices:
-            if not device.remote and device.ready and any(want.get("clip") for want in self._wants_for(device.identity)):
+            if not device.remote and device.ready and not device.iphone and any(want.get("clip") for want in self._wants_for(device.identity)):
                 serials.add(device.serial)
         self._clip_bridge.configure(sorted(serials))
 
@@ -868,10 +920,10 @@ class MainWindow(QMainWindow):
             "to_pc": ("Clipboard sync on  ·  phone → PC", "ok"),
         }
         text, kind = messages[mode]
-        if mode != "off" and self._clip_bridge is None and not any(device.remote for device in self._device_bar.selected()):
+        if mode != "off" and self._clip_bridge is None and not any(device.remote for device in self._clipboard_phones()):
             text, kind = "Clipboard sync needs adb", "error"
-        elif mode != "off" and not self._device_bar.selected():
-            text += "  ·  select a phone"
+        elif mode != "off" and not self._clipboard_phones():
+            text += "  ·  connect a phone"
         self._notify(text, kind, 2600)
 
     def _clipboard(self):
@@ -896,17 +948,16 @@ class MainWindow(QMainWindow):
         clipboard = self._clipboard()
         source = self._clip_source if clipboard.ownsClipboard() else "user"
         mime = clipboard.mimeData()
-        if source != "phone":
-            self._clipboard_to_phones(mime)
+        self._clipboard_to_phones(mime, self._clip_phone if source == "phone" else "")
         if source not in ("peer", "phone"):
             self._clipboard_to_pcs(mime)
 
-    def _clipboard_to_phones(self, mime) -> None:
+    def _clipboard_to_phones(self, mime, besides: str = "") -> None:
         if self._clip_mode not in ("both", "to_phone"):
             return
-        selected = self._device_bar.selected()
-        local = [device.serial for device in selected if not device.remote] if self._clip_bridge is not None else []
-        remote = [device for device in selected if device.remote]
+        sharing = [device for device in self._clipboard_phones() if device.serial != besides]
+        local = [device.serial for device in sharing if not device.remote] if self._clip_bridge is not None else []
+        remote = [device for device in sharing if device.remote]
         if not local and not remote:
             return
         text = clipboard_text(mime)
@@ -927,9 +978,10 @@ class MainWindow(QMainWindow):
         device = self._device(serial)
         if device is None:
             return
-        chosen = any(item.serial == serial for item in self._device_bar.selected())
+        chosen = any(item.serial == serial for item in self._clipboard_phones())
         if chosen and self._clip_mode in ("both", "to_pc"):
             if text != self._clipboard().text():
+                self._clip_phone = serial
                 self._set_clipboard_text(text, "phone")
             self._notify(f"Clipboard  ·  from {device.name}", "ok", 1600)
         if not self._hosting():
@@ -998,6 +1050,7 @@ class MainWindow(QMainWindow):
         arrived = [device for device in devices if device.ready and device.serial not in self._ready_serials]
         self._ready_serials = {device.serial for device in devices if device.ready}
         self._devices = devices
+        self._remember_phones()
         self._device_bar.set_devices(devices)
         self._update_status()
         self._sync_receiver()
@@ -1038,25 +1091,36 @@ class MainWindow(QMainWindow):
         self._sync_wants()
 
     def _on_blocked_device(self, device: Device) -> None:
-        if device.state == "unauthorized":
+        if device.iphone and device.state == "unauthorized":
+            self._notify(f"{device.name}: unlock it and tap “Trust”. If it doesn't ask, unplug and replug the cable", "error", 5000)
+        elif device.iphone:
+            self._notify(f"{device.name}: unlock it once, or unplug and replug the cable", "error", 4000)
+        elif device.state == "unauthorized":
             self._notify(f"{device.name}: tap “Allow USB debugging” on the phone", "error", 3500)
         else:
             self._notify(f"{device.name}: {state_text(device)}, unplug and replug the cable", "error", 3500)
 
     def _placeholder_text(self) -> tuple[str, str]:
         remote = any(device.remote for device in self._devices)
-        if self._adb is None and not remote:
-            return "adb not found", "Install Android SDK Platform-Tools or click “Find adb.exe” above."
+        if not self._has_adb and not self._devices:
+            return (
+                "Connect a phone",
+                "iPhone: plug it in and tap “Trust”. Android: install Android SDK Platform-Tools or click “Find adb.exe” above.",
+            )
         if self._adb_error and not remote:
             return "adb is not working", self._adb_error
         if not self._devices:
             return (
                 "Connect a phone over USB",
-                "Turn on USB debugging in Developer options and accept the prompt on the phone.",
+                "Android: turn on USB debugging and accept the prompt. iPhone: tap “Trust” and turn on Developer Mode.",
             )
         if not any(device.ready for device in self._devices):
-            if any(device.state == "unauthorized" for device in self._devices):
-                return "Accept the prompt on the phone", "Tap “Allow USB debugging” on the phone screen."
+            waiting = [device for device in self._devices if device.state == "unauthorized"]
+            if waiting:
+                return (
+                    "Accept the prompt on the phone",
+                    "Tap “Trust” on the iPhone." if waiting[0].iphone else "Tap “Allow USB debugging” on the phone screen.",
+                )
             return "Phone is not ready", "Unplug and replug the cable."
         selected = self._device_bar.selected()
         if not selected:
@@ -1077,13 +1141,13 @@ class MainWindow(QMainWindow):
         busy = self._batch is not None
         usable = [device for device in selected if device.remote or self._adb is not None]
         self._capture_button.setEnabled(bool(usable) and not busy)
-        self._unlock_button.setEnabled(bool(usable))
+        self._unlock_button.setEnabled(any(not device.iphone for device in usable))
         if not busy:
             self._bottom_fit.set_text(self._capture_button, "Capture" if len(selected) <= 1 else f"Capture  ×{len(selected)}")
         has_images = bool(self._selected_paths)
         self._copy_button.setEnabled(has_images)
         self._delete_button.setEnabled(has_images)
-        self._adb_button.setVisible(self._adb is None)
+        self._adb_button.setVisible(not self._has_adb)
 
     def capture(self) -> None:
         self._start_capture(self._device_bar.selected())
@@ -1262,9 +1326,10 @@ class MainWindow(QMainWindow):
         return found
 
     def unlock_selected(self) -> None:
-        devices = [device for device in self._device_bar.selected() if device.remote or self._adb is not None]
+        devices = [device for device in self._device_bar.selected() if not device.iphone]
         if not devices:
-            self._notify("No phone selected", "error")
+            iphone = any(device.iphone for device in self._device_bar.selected())
+            self._notify("An iPhone can only be unlocked on the phone itself" if iphone else "No phone selected", "error")
             return
         for device in devices:
             self._start_unlock(device)
@@ -1874,6 +1939,7 @@ class MainWindow(QMainWindow):
             "clipboard_sync": self._clip_mode,
             "copy_layout": self._copy_layout,
             "auto_update": self._settings.get("auto_update", True),
+            **{key: sorted(scope) if scope is not None else None for key, scope in self._scopes.items()},
         }
         values.update(self._pc)
         network = {
@@ -1892,6 +1958,7 @@ class MainWindow(QMainWindow):
             self.open_shortcuts,
             self._updater,
             self.open_update,
+            self._known_phones(),
         )
         self._settings_dialog = dialog
         dialog.exec()
@@ -1930,6 +1997,8 @@ class MainWindow(QMainWindow):
             self._show_delete_mode()
         elif key == "clipboard_sync":
             self._set_clipboard_mode(value)
+        elif key in SCOPE_KEYS:
+            self._set_scope(key, value)
         elif key == "copy_layout":
             self._set_copy_layout(value)
         elif key in PC_DEFAULTS:
@@ -1940,9 +2009,9 @@ class MainWindow(QMainWindow):
         elif key == "tailscale_enabled":
             self._settings.set(key, bool(value))
             self._sync_network()
-            if not value and self._adb is not None:
+            if not value and self._has_adb:
                 for entry in self._network_devices():
-                    self._screen_pool.start(CallTask(self._adb.disconnect, entry["address"]))
+                    self._screen_pool.start(CallTask(self._adb.adb.disconnect, entry["address"]))
             self._notify("Tailscale on  ·  saved phones reconnect by themselves" if value else "Tailscale off", "ok" if value else "info")
         else:
             self._settings.set(key, value)
@@ -1980,8 +2049,8 @@ class MainWindow(QMainWindow):
         entries = [entry for entry in self._network_devices() if entry["address"] != address]
         self._settings.set("network_devices", entries)
         self._sync_network()
-        if self._adb is not None:
-            self._screen_pool.start(CallTask(self._adb.disconnect, address))
+        if self._has_adb:
+            self._screen_pool.start(CallTask(self._adb.adb.disconnect, address))
         if self._monitor is not None:
             self._monitor.poke()
         self._notify(f"Forgot {address}")
@@ -1996,7 +2065,7 @@ class MainWindow(QMainWindow):
         if self._network_dialog is not None:
             self._network_dialog.raise_()
             return
-        usb = [(device.serial, device.name) for device in self._local_devices if device.ready and not device.network]
+        usb = [(device.serial, device.name) for device in self._local_devices if device.ready and not device.network and not device.iphone]
         dialog = NetworkDialog(usb, tailscale_peers(), find_tailscale() is not None, self._fullscreen or self)
         dialog.go_wireless_requested.connect(self._go_wireless)
         dialog.connect_requested.connect(self._connect_address)
@@ -2012,18 +2081,18 @@ class MainWindow(QMainWindow):
             self._notify(text, "error" if kind == "error" else "ok", 3500)
 
     def _go_wireless(self, serial: str) -> None:
-        if self._adb is None:
+        if not self._has_adb:
             self._network_status("adb not found", "error")
             return
         hosts = [peer.ip for peer in tailscale_peers() if peer.online and peer.os == "android"]
-        self._screen_pool.start(NetworkTask(self._adb, "wireless", serial, self._network_signals, hosts))
+        self._screen_pool.start(NetworkTask(self._adb.adb, "wireless", serial, self._network_signals, hosts))
 
     def _connect_address(self, text: str) -> None:
         address = normalize_address(text)
-        if self._adb is None or not address:
+        if not self._has_adb or not address:
             self._network_status("Type an address like 100.101.102.103", "error")
             return
-        self._screen_pool.start(NetworkTask(self._adb, "connect", address, self._network_signals))
+        self._screen_pool.start(NetworkTask(self._adb.adb, "connect", address, self._network_signals))
 
     def _on_network_finished(self, action: str, key: str, address: str) -> None:
         source = self._device(key) if action == "wireless" else None
@@ -2076,14 +2145,21 @@ class MainWindow(QMainWindow):
     def _sync_wants(self) -> None:
         if not self._link.running:
             return
-        chosen = {device.serial for device in self._device_bar.selected()}
+        with_shots = {device.serial for device in self._sharing("shots_phones")}
+        with_clip = {device.serial for device in self._clipboard_phones()}
         shots = self._phone_mode if self._phone_mode != "phone" else ""
         clip = self._clip_mode if self._clip_mode != "off" else ""
         by_host: dict[str, dict] = {}
         if shots or clip:
             for device in self._devices:
-                if device.remote and device.serial in chosen:
-                    by_host.setdefault(device.owner, {})[device.identity] = {"shots": shots, "clip": clip}
+                if not device.remote:
+                    continue
+                want = {
+                    "shots": shots if device.serial in with_shots else "",
+                    "clip": clip if device.serial in with_clip else "",
+                }
+                if any(want.values()):
+                    by_host.setdefault(device.owner, {})[device.identity] = want
         for peer in self._link.peers():
             wants = by_host.get(peer.id, {})
             last = self._wants_sent.get(peer.id)
@@ -2588,13 +2664,14 @@ class MainWindow(QMainWindow):
             return
         identity = str(header.get("phone") or "")
         device = next(
-            (item for item in self._device_bar.selected() if item.remote and item.owner == peer.id and item.identity == identity),
+            (item for item in self._clipboard_phones() if item.remote and item.owner == peer.id and item.identity == identity),
             None,
         )
         text = payload.decode("utf-8", "replace")
         if device is None or not text:
             return
         if text != self._clipboard().text():
+            self._clip_phone = device.serial
             self._set_clipboard_text(text, "phone")
         self._notify(f"Clipboard  ·  from {device.name}", "ok", 1600)
 

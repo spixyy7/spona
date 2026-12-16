@@ -13,6 +13,17 @@ Python
   Python Software Foundation License: python/LICENSE.txt, with the licenses of the parts Python carries
   Source code: https://www.python.org/downloads/source/
 
+OpenSSL (Python talks to an iPhone with it)
+  Copyright (C) The OpenSSL Project Authors
+  Apache License, version 2.0: apache-2.0.txt
+  Source code: https://github.com/openssl/openssl
+
+go-ios (ios.exe, takes the pictures of an iPhone's screen)
+  Copyright (C) 2019 danielpaulus
+  MIT License: go-ios.txt
+  Source code, with the list of the Go packages in it (go.mod): https://github.com/danielpaulus/go-ios
+  It is a separate program, unchanged
+
 PyInstaller bootloader (Spona.exe starts with it)
   Copyright (C) PyInstaller Development Team and others
   GNU General Public License, version 2 or later, with an exception that lets it start programs under any license

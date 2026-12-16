@@ -137,6 +137,7 @@ class SettingsDialog(StyledDialog):
         on_shortcuts=None,
         updater: Updater | None = None,
         on_update=None,
+        phones_known: list[dict] | None = None,
     ):
         super().__init__("Settings", parent, 980)
         self._on_change = on_change
@@ -144,6 +145,7 @@ class SettingsDialog(StyledDialog):
         self._groups: dict[str, QButtonGroup] = {}
         self._rows: dict[str, QPushButton] = {}
         self._pc_boxes: dict[str, QCheckBox] = {}
+        self._scopes: dict[str, tuple] = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(6)
@@ -162,21 +164,26 @@ class SettingsDialog(StyledDialog):
         columns.addLayout(gallery, 1)
         columns.addLayout(computers, 1)
         layout.addLayout(columns)
+        known = phones_known or []
         self._section(
             phones,
             "phone_shots",
             "Screenshots taken on the phone",
             PHONE_SHOT_MODES,
             values.get("phone_shots", "phone"),
-            None,
+            "An iPhone always keeps its screenshots: Spona deletes nothing on it.",
         )
+        self._scope_section(phones, "shots_phones", "From", values.get("shots_phones"), known)
         self._section(
             phones,
             "clipboard_sync",
             "Clipboard",
             CLIPBOARD_MODES,
             values.get("clipboard_sync", "off"),
-            "Copied text moves between this PC and the selected phones, over USB or Tailscale.",
+            "Copied text moves between this PC and your phones, over USB or Tailscale. An iPhone can't share its clipboard yet.",
+        )
+        self._scope_section(
+            phones, "clipboard_phones", "With", values.get("clipboard_phones"), [item for item in known if item.get("system") != "iOS"]
         )
         self._section(
             gallery,
@@ -236,6 +243,54 @@ class SettingsDialog(StyledDialog):
             hint.setWordWrap(True)
             layout.addWidget(hint)
         self._groups[key] = group
+
+    def _scope_section(self, layout, key: str, word: str, chosen: list[str] | None, known: list[dict]) -> None:
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        name = QLabel(word)
+        name.setObjectName("muted")
+        everyone = QRadioButton("All phones")
+        some = QRadioButton("Only these")
+        group = QButtonGroup(self)
+        group.addButton(everyone)
+        group.addButton(some)
+        everyone.setChecked(chosen is None)
+        some.setChecked(chosen is not None)
+        row.addWidget(name)
+        row.addWidget(everyone)
+        row.addWidget(some)
+        row.addStretch(1)
+        layout.addSpacing(2)
+        layout.addLayout(row)
+        boxes: dict[str, QCheckBox] = {}
+        for item in known:
+            box = QCheckBox(item["name"])
+            box.setChecked(chosen is None or item["id"] in chosen)
+            boxes[item["id"]] = box
+            line = QHBoxLayout()
+            line.setContentsMargins(18, 0, 0, 0)
+            line.addWidget(box)
+            line.addStretch(1)
+            layout.addLayout(line)
+        empty = QLabel("Connect a phone once and it shows up here.")
+        empty.setObjectName("muted")
+        empty.setWordWrap(True)
+        layout.addWidget(empty)
+
+        def told() -> None:
+            picked = some.isChecked()
+            for box in boxes.values():
+                box.setVisible(picked)
+            empty.setVisible(picked and not boxes)
+            self._on_change(key, [item for item, box in boxes.items() if box.isChecked()] if picked else None)
+
+        for box in boxes.values():
+            box.setVisible(chosen is not None)
+            box.toggled.connect(lambda _checked: told())
+        empty.setVisible(chosen is not None and not boxes)
+        some.toggled.connect(lambda _checked: told())
+        self._groups[key] = group
+        self._scopes[key] = (everyone, some, boxes)
 
     def _tailscale_section(self, layout) -> None:
         layout.addSpacing(10)

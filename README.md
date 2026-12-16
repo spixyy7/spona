@@ -4,9 +4,9 @@
 
 # Spona
 
-**Screenshots from one or more Android phones in one click.**
+**Screenshots from your Android phones and iPhones in one click.**
 
-A small, fast desktop app built on `adb`. Plug in a phone over USB, press <kbd>F5</kbd>, and the screenshot is saved and shown right away.
+A small, fast desktop app built on `adb`, and on `go-ios` for iPhones. Plug in a phone over USB, press <kbd>F5</kbd>, and the screenshot is saved and shown right away.
 
 ![Python](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)
 ![Qt](https://img.shields.io/badge/UI-PySide6-41CD52?logo=qt&logoColor=white)
@@ -27,6 +27,7 @@ A small, fast desktop app built on `adb`. Plug in a phone over USB, press <kbd>F
   - **Off**: keep it on the phone only
   - **Copy to PC**: keep it on the phone too
   - **Move to PC**: delete it from the phone once it is safely saved on the PC
+- **All phones or only some:** in **Settings** you pick which phones send their screenshots here and, apart from that, which ones share the clipboard. All of them do until you change it
 - **Auto-copy:** every new screenshot, captured or received, lands in the clipboard right away, ready to paste
 
 **Phones**
@@ -34,7 +35,12 @@ A small, fast desktop app built on `adb`. Plug in a phone over USB, press <kbd>F
 - Unlock over adb: Spona wakes the screen, opens the PIN pad and types your PIN or password. You can let it remember the PIN; it is stored encrypted with Windows DPAPI
 - Right-click a phone to capture only that one, unlock it, lock it, or forget its saved PIN
 - **Tailscale:** use your phones without a cable, from anywhere on your tailnet. Everything above works the same way over the network
-- **Clipboard sync:** copy text on the PC and paste it on the phone, or the other way round. Pick **Both ways**, **PC → phone only** or **Phone → PC only** in **Settings → Clipboard**. It works with the selected phones, over USB or Tailscale. Text only
+- **Clipboard sync:** copy text on the PC and paste it on the phone, or the other way round. Pick **Both ways**, **PC → phone only** or **Phone → PC only** in **Settings → Clipboard**. With **Both ways**, text copied on one phone also reaches the others. It works over USB or Tailscale. Text only, and Android only for now
+
+**iPhone** (over USB)
+- It shows up next to the Android phones. Capture, <kbd>F5</kbd>, Auto-receive and Auto-copy work the same way
+- Auto-receive gets a screenshot once the iPhone has saved it: that is when its small preview in the corner is gone (swipe it away to be faster)
+- Spona deletes nothing on an iPhone, so **Move to PC** only copies from it, and it can't be unlocked or locked from the PC. Clipboard sync and Tailscale don't work with it yet
 
 **Tailscale setup** (needs [Tailscale](https://tailscale.com) on the PC and on the phone)
 1. Plug the phone in with USB once
@@ -83,6 +89,12 @@ You can also connect a phone that is already listening by typing its Tailscale a
 1. Download **Spona-Setup** from the [newest release](https://github.com/spixyy7/spona/releases/latest) and run it. It installs only for you, so Windows doesn't ask for an administrator. If Windows says it doesn't know the publisher, click **More info → Run anyway**.
 2. Get **[Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)**. Spona finds `adb` on `PATH`, in `ANDROID_HOME` / `ANDROID_SDK_ROOT`, or in the usual SDK folders. If it is somewhere else, click **Find adb.exe** in the app.
 3. Turn on **USB debugging** in the phone's Developer options.
+
+For an **iPhone** you need none of that, but:
+
+1. Install Apple's **Apple Devices** app from the Microsoft Store, or iTunes. It brings the driver.
+2. Plug the iPhone in, unlock it and tap **Trust**. Auto-receive works from here on.
+3. For Capture, turn on **Developer Mode** on the iPhone: **Settings → Privacy & Security → Developer Mode**. The iPhone restarts. If the switch isn't there, it shows up after a developer tool has used the phone once.
 
 Spona is in the Start menu and, if you want, on the desktop. To keep it on the taskbar, right-click it there while it is open and pick **Pin to taskbar**.
 
@@ -164,6 +176,9 @@ Spona is a thin layer over standard `adb` commands:
 | Tailscale | `adb tcpip 5555` once over USB, then `adb connect <tailscale-ip>:5555`; peers come from `tailscale status --json` |
 | PCs | each Spona listens on its Tailscale address (TCP port 47615) and connects to the other PCs of the same account listed by `tailscale status --json`. Messages are small JSON headers, images go as files checked with SHA-1, and each one is sent to a PC once |
 | Clipboard sync | pushes a small helper (`helper/ClipHelper.java`, built to `spona/clip_helper.dex`) to `/data/local/tmp` and runs it with `app_process` as the shell user. It listens for clipboard changes on the phone and sets the text Spona sends, all over one `adb shell` pipe |
+| iPhone: find it, its name, locked or not | Apple's own service on Windows (usbmuxd, port 27015) and lockdown, with the trust the phone gave this PC |
+| iPhone: auto-receive | looks at the newest PNG files in the camera folder over AFC and takes those that are as large as its screen. Read only |
+| iPhone: screenshot | [go-ios](https://github.com/danielpaulus/go-ios) (`ios.exe`, bundled): `ios tunnel start --userspace` while an iPhone is connected, then `ios screenshot`. It listens only on this PC (127.0.0.1) and ends with Spona |
 
 > [!NOTE]
 > Only PIN and password locks can be entered over adb. Pattern, fingerprint and face unlock are not supported.
@@ -178,6 +193,7 @@ Spona never writes inside its own folder. Everything it stores is local:
 | Saved PINs (optional, encrypted with Windows DPAPI for your user) | `%APPDATA%\Spona\vault.json` |
 | Which received shots came from which phone (for PC + phone delete) | `%APPDATA%\Spona\origins.json` |
 | Saved Tailscale phones, PC sharing choices, changed shortcuts | `%APPDATA%\Spona\settings.json` |
+| What go-ios keeps to find your iPhone again | `%APPDATA%\Spona\iphone` |
 | Copies for undo, only for drives without a Recycle Bin, removed when Spona closes | `%TEMP%\Spona\undo` |
 | Screenshots | `Pictures\Spona`, or the folder you pick |
 
@@ -190,6 +206,9 @@ spona/
 ├── app.py           entry point and single-instance handling
 ├── main_window.py   main window and app logic
 ├── adb.py           adb wrapper: devices, screenshots, screen state, unlock, network mode
+├── ios.py           iPhones: devices, screenshots, new shots in the camera folder
+├── phones.py        Android phones and iPhones behind one set of calls
+├── jobs.py          helper programs that end with Spona
 ├── tailscale.py     lists phones and PCs on your tailnet
 ├── link.py          finds your other PCs with Spona and keeps a connection to each
 ├── sharing.py       prepares and stores the images and text sent between PCs

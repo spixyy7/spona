@@ -101,10 +101,15 @@ class Device:
     also_over: str = ""
     via: str = ""
     owner: str = ""
+    system: str = "Android"
 
     @property
     def ready(self) -> bool:
         return self.state == "device"
+
+    @property
+    def iphone(self) -> bool:
+        return self.system == "iOS"
 
     @property
     def remote(self) -> bool:

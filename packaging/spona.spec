@@ -29,11 +29,12 @@ analysis = Analysis(
     pathex=[str(ROOT)],
     datas=[
         (str(ROOT / "spona" / "clip_helper.dex"), "spona"),
+        (str(ROOT / "build" / "tools" / "ios.exe"), "spona"),
         (str(ROOT / "LICENSE"), "licenses"),
         (str(ROOT / "packaging" / "licenses"), "licenses"),
         (str(Path(sys.base_prefix) / "LICENSE.txt"), "licenses/python"),
     ],
-    excludes=["tkinter", "unittest", "pydoc", "lib2to3", "ssl", "_ssl", "sqlite3"],
+    excludes=["tkinter", "unittest", "pydoc", "lib2to3", "sqlite3"],
 )
 analysis.binaries = [entry for entry in analysis.binaries if not UNUSED.search(entry[0])]
 analysis.datas = [entry for entry in analysis.datas if not UNUSED.search(entry[0])]
