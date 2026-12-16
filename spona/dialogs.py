@@ -1,5 +1,5 @@
 from PySide6.QtCore import QEvent, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QTextDocument
+from PySide6.QtGui import QDesktopServices, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
@@ -405,6 +405,7 @@ class UpdateDialog(StyledDialog):
             notes.document().setMarkdown(release.notes, QTextDocument.MarkdownFeature.MarkdownNoHTML)
             notes.document().setTextWidth(400)
             notes.setFixedHeight(min(240, round(notes.document().size().height()) + 18))
+            notes.moveCursor(QTextCursor.MoveOperation.Start)
             layout.addWidget(notes)
         self._bar = QProgressBar()
         self._bar.setTextVisible(False)
