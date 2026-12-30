@@ -24,7 +24,7 @@ public class Main extends Activity {
     private boolean busy;
     private final ArrayList<Uri> images = new ArrayList<>();
     private final SharedPreferences.OnSharedPreferenceChangeListener listener = (p,k) -> {
-        if ("status".equals(k)) status.setText(p.getString(k,""));
+        if ("status_key".equals(k) && !busy) status.setText(Status.read(p));
     };
     static final int MINT = 0xff65ebc4, LIGHT = 0xfff4f8ff, MUTED = 0xffadbed2, BG = 0xff101723;
 
@@ -69,9 +69,9 @@ public class Main extends Activity {
         view.setOnCheckedChangeListener((v,on) -> {
             if (kind == 4 && on) {
                 v.setChecked(false);
-                new AlertDialog.Builder(this).setTitle("Automatsko slanje")
-                    .setMessage("Novi snimci ekrana, uključujući privatne podatke na njima, šalju se izabranom računaru. Za prepoznavanje je potreban pristup svim slikama. Ostale slike se ne šalju automatski.")
-                    .setNegativeButton("Otkaži",null).setPositiveButton("Dozvoli",(d,w) -> {
+                new AlertDialog.Builder(this).setTitle(R.string.auto_title)
+                    .setMessage(R.string.auto_detail)
+                    .setNegativeButton(R.string.cancel,null).setPositiveButton(R.string.allow,(d,w) -> {
                         if (Transfers.access(this)) enableAuto();
                         else requestPermissions(new String[]{Transfers.permission()},4);
                     }).show();
@@ -89,7 +89,24 @@ public class Main extends Activity {
         try {
             Transfers.enable(this);
             render();
-        } catch (Exception e) { status.setText("Nije moguće pročitati galeriju."); }
+        } catch (Exception e) { Status.GALLERY_ERROR.save(prefs); }
+    }
+
+    protected void attachBaseContext(Context base) {
+        super.attachBaseContext(Language.localized(base));
+    }
+
+    private static final class Draft {
+        final String text;
+        final ArrayList<Uri> photos;
+        Draft(String text, ArrayList<Uri> photos) {
+            this.text = text;
+            this.photos = new ArrayList<>(photos);
+        }
+    }
+
+    public Object onRetainNonConfigurationInstance() {
+        return new Draft(message.getText().toString(),images);
     }
 
     public void onCreate(Bundle state) {
@@ -108,10 +125,16 @@ public class Main extends Activity {
         scroll.addView(page);
         setContentView(scroll);
         message = new EditText(this);
-        message.setHint("Unesi ili nalepi tekst");
+        message.setHint(R.string.text_hint);
         message.setTextColor(LIGHT);
         message.setMaxLines(5);
-        receive(getIntent());
+        Draft draft = (Draft)getLastNonConfigurationInstance();
+        if (draft == null) receive(getIntent());
+        else {
+            message.setText(draft.text);
+            images.addAll(draft.photos);
+            render();
+        }
         prefs.registerOnSharedPreferenceChangeListener(listener);
     }
 
@@ -155,45 +178,60 @@ public class Main extends Activity {
         page.removeAllViews();
         ImageView icon = new ImageView(this);
         icon.setImageResource(R.drawable.spona);
-        page.addView(icon,new LinearLayout.LayoutParams(dp(60),dp(60)));
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(icon,new LinearLayout.LayoutParams(dp(60),dp(60)));
+        header.addView(new Space(this),new LinearLayout.LayoutParams(0,1,1));
+        Button language = new Button(this);
+        language.setText(R.string.language_button);
+        language.setAllCaps(false);
+        language.setTextColor(MINT);
+        language.setTextSize(15);
+        language.setContentDescription(getString(R.string.language_label));
+        language.setBackgroundColor(0xff243348);
+        language.setPadding(dp(16),dp(8),dp(16),dp(8));
+        language.setEnabled(!busy);
+        language.setOnClickListener(v -> Language.choose(this));
+        header.addView(language);
+        page.addView(header);
+
         label("Spona",34,LIGHT).setTypeface(Typeface.DEFAULT_BOLD);
         String id = prefs.getString("id","");
-        label(id.isEmpty() ? "WI-FI   /   TAILSCALE" : "TELEFON    "+id,13,MINT);
-        status = label(busy ? "Povezivanje…" : prefs.getString("status",id.isEmpty() ?
-            "Na računaru otvori prijemnik i prikaži jednokratni QR kod." : "Označi isti broj telefona na računaru."),15,MUTED);
+        label(id.isEmpty() ? "WI-FI   /   TAILSCALE" : getString(R.string.phone_id,id),13,MINT);
+        status = label(getString(busy ? R.string.connecting : Status.read(prefs)),15,MUTED);
         if (id.isEmpty()) {
-            button("Skeniraj QR kod",true,() -> {
+            button(getString(R.string.scan),true,() -> {
                 if (checkSelfPermission("android.permission.CAMERA") == PackageManager.PERMISSION_GRANTED) camera();
                 else requestPermissions(new String[]{"android.permission.CAMERA"},1);
             });
-            button("Otvori sliku QR koda",false,() -> startActivityForResult(
+            button(getString(R.string.open_qr),false,() -> startActivityForResult(
                 new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),5));
-            label("Skeniraj samo kod sa svog računara. Posle povezivanja biraš šta želiš da šalješ.",14,MUTED);
+            label(getString(R.string.trust_note),14,MUTED);
             return;
         }
-        label("DOZVOLE ZA OVAJ RAČUNAR",12,MINT);
-        toggle("Odabrane slike",2);
-        toggle("Tekst",3);
-        toggle("Novi snimci ekrana",4);
-        if (allowed(4)) label("Automatsko slanje je uključeno. Android može odložiti prenos zbog štednje baterije.",13,MUTED);
+        label(getString(R.string.permissions),12,MINT);
+        toggle(getString(R.string.photos),2);
+        toggle(getString(R.string.text),3);
+        toggle(getString(R.string.screenshots),4);
+        if (allowed(4)) label(getString(R.string.auto_on),13,MUTED);
         if (allowed(2)) {
-            button("Izaberi slike",images.isEmpty(),() -> {
+            button(getString(R.string.choose_images),images.isEmpty(),() -> {
                 Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
                 picker.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 startActivityForResult(picker,2);
             });
             if (!images.isEmpty()) {
-                button("Pošalji odabrane slike ("+images.size()+")",true,() -> send(2,null));
-                button("Poništi izbor",false,() -> { images.clear(); render(); });
+                button(getString(R.string.send_images,images.size()),true,() -> send(2,null));
+                button(getString(R.string.clear_selection),false,() -> { images.clear(); render(); });
             }
         }
         if (allowed(3)) {
             page.addView(message,size(14));
-            button("Pošalji tekst",false,() -> {
+            button(getString(R.string.send_text),false,() -> {
                 if (message.length() > 0) send(3,null);
             });
         }
-        button("Prekini vezu",false,() -> {
+        button(getString(R.string.disconnect),false,() -> {
             prefs.edit().clear().apply();
             Transfers.configure(this);
             images.clear();
@@ -206,7 +244,7 @@ public class Main extends Activity {
         super.onRequestPermissionsResult(code,names,grants);
         if (code == 4 && Transfers.access(this)) enableAuto();
         else if (code == 1 && grants.length > 0 && grants[0] == 0) camera();
-        else prefs.edit().putString("status","Dozvola nije odobrena.").apply();
+        else Status.PERMISSION_DENIED.save(prefs);
     }
     protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
@@ -228,7 +266,7 @@ public class Main extends Activity {
                     String value = new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(rgb))).getText();
                     runOnUiThread(() -> { busy = false; confirm(value); });
                 } catch (Exception e) {
-                    runOnUiThread(() -> finishSend("QR kod nije prepoznat."));
+                    runOnUiThread(() -> finishSend(Status.NO_QR));
                 }
             });
         }
@@ -241,12 +279,12 @@ public class Main extends Activity {
 
     void confirm(String qr) {
         if (qr == null || !qr.startsWith("spona1|") || prefs.contains("link")) {
-            finishSend("Neispravan QR kod.");
+            finishSend(Status.INVALID_QR);
             return;
         }
-        new AlertDialog.Builder(this).setTitle("Povezivanje sa PC-jem")
-            .setMessage("Nastavi samo ako je ovaj kod prikazan na tvom računaru. Sve dozvole su isključene dok ih ne uključiš.")
-            .setNegativeButton("Otkaži",null).setPositiveButton("Poveži",(d,w) -> send(1,qr)).show();
+        new AlertDialog.Builder(this).setTitle(R.string.pair_title)
+            .setMessage(R.string.pair_detail)
+            .setNegativeButton(R.string.cancel,null).setPositiveButton(R.string.pair,(d,w) -> send(1,qr)).show();
     }
 
     void send(int kind,String qr) {
@@ -260,21 +298,21 @@ public class Main extends Activity {
                 if (kind == 2) {
                     for (Uri uri : selected) Link.transfer(this,link,2,Transfers.read(this,uri),0);
                 } else {
-                    if (kind == 3 && text.length > 65536) throw new Link.Rejected("Tekst je predugačak.");
+                    if (kind == 3 && text.length > 65536) throw new Link.Rejected(Status.TOO_LONG);
                     Link.transfer(this,link,kind,text,0);
                 }
                 runOnUiThread(() -> {
                     if (kind == 2) images.clear();
                     if (kind == 3 && Arrays.equals(text,message.getText().toString().getBytes(StandardCharsets.UTF_8))) message.setText("");
-                    finishSend(kind == 1 ? "Označi isti broj telefona na računaru." : "Poslato na PC.");
+                    finishSend(kind == 1 ? Status.SELECT_PHONE : Status.SENT);
                 });
             } catch (Exception e) {
-                runOnUiThread(() -> finishSend(e instanceof Link.Rejected ? e.getMessage() : "Proveri mrežu, prijemnik i izabrani fajl."));
+                runOnUiThread(() -> finishSend(e instanceof Link.Rejected ? ((Link.Rejected)e).status : Status.SEND_ERROR));
             }
         });
     }
-    void finishSend(String value) {
-        prefs.edit().putString("status",value).apply();
+    void finishSend(Status value) {
+        value.save(prefs);
         busy = false;
         render();
     }

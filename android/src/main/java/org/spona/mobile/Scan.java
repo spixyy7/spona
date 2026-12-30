@@ -17,6 +17,10 @@ public class Scan extends Activity implements SurfaceHolder.Callback {
     private Camera camera;
     private final ExecutorService reader = Executors.newSingleThreadExecutor();
 
+    protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(Language.localized(base));
+    }
+
     public void onCreate(Bundle state) {
         super.onCreate(state);
         FrameLayout root = new FrameLayout(this);
@@ -24,7 +28,7 @@ public class Scan extends Activity implements SurfaceHolder.Callback {
         surface.getHolder().addCallback(this);
         root.addView(surface);
         TextView title = new TextView(this);
-        title.setText("Skeniraj QR kod sa svog računara");
+        title.setText(R.string.scanner);
         title.setTextColor(Color.WHITE);
         title.setGravity(Gravity.CENTER);
         title.setTextSize(18);

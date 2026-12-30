@@ -54,7 +54,7 @@ public class Transfers extends JobService {
             byte[] buffer = new byte[65536];
             int n;
             while ((n = stream.read(buffer)) != -1) {
-                if (result.size() + n > Link.LIMIT) throw new Link.Rejected("Najviše 32 MB po slici.");
+                if (result.size() + n > Link.LIMIT) throw new Link.Rejected(Status.TOO_LARGE);
                 result.write(buffer,0,n);
             }
             return result.toByteArray();
@@ -100,16 +100,16 @@ public class Transfers extends JobService {
                     try {
                         byte[] data = read(c,ContentUris.withAppendedId(IMAGES,id));
                         Link.transfer(c,link,4,data,start);
-                        p.edit().putString("status","Snimak ekrana je poslat.").apply();
+                        Status.SCREENSHOT_SENT.save(p);
                     } catch (Link.Rejected e) {
-                        p.edit().putString("status",e.getMessage()).apply();
+                        e.status.save(p);
                     }
                 }
                 if (Link.enabled(p,4,link,start)) p.edit().putLong("last",id).apply();
             }
         } catch (Exception e) {
             if (Link.enabled(p,4,link,start)) {
-                p.edit().putString("status","Prijemnik nije dostupan. Pokušaću ponovo.").apply();
+                Status.RETRY.save(p);
                 JobScheduler scheduler = c.getSystemService(JobScheduler.class);
                 if (scheduler.getPendingJob(RETRY) == null) scheduler.schedule(job(c,RETRY).setMinimumLatency(60000).build());
             }

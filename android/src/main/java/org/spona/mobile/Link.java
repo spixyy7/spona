@@ -36,7 +36,8 @@ final class Link {
     }
 
     static final class Rejected extends IOException {
-        Rejected(String message) { super(message); }
+        final Status status;
+        Rejected(Status status) { this.status = status; }
     }
 
     static SSLSocketFactory pinned(byte[] pin) throws GeneralSecurityException {
@@ -59,8 +60,8 @@ final class Link {
 
     static void ack(DataInputStream input) throws IOException {
         int code = input.readUnsignedByte();
-        if (code == 'N') throw new Rejected("Označi telefon na PC-ju ili ponovi uparivanje.");
-        if (code == 'B') throw new Rejected("Format ili veličina nisu podržani.");
+        if (code == 'N') throw new Rejected(Status.REJECTED);
+        if (code == 'B') throw new Rejected(Status.UNSUPPORTED);
         if (code != 'Y') throw new IOException();
     }
 
@@ -72,17 +73,17 @@ final class Link {
     static void transfer(Context c, String link, int kind, byte[] data, long start) throws Exception {
         SharedPreferences p = prefs(c);
         String[] fields = link.split("\\|", -1);
-        if (fields.length != 4 || !fields[0].equals("spona1")) throw new Rejected("Neispravan QR kod.");
+        if (fields.length != 4 || !fields[0].equals("spona1")) throw new Rejected(Status.INVALID_QR);
         String[] hosts = fields[1].split(",");
-        if (hosts.length > 12) throw new Rejected("Previše mreža.");
-        for (String host : hosts) if (!valid(host)) throw new Rejected("Adresa nije privatna.");
+        if (hosts.length > 12) throw new Rejected(Status.TOO_MANY_ROUTES);
+        for (String host : hosts) if (!valid(host)) throw new Rejected(Status.PRIVATE_ONLY);
         SSLSocketFactory factory = pinned(decode(fields[2]));
         byte[] token = decode(fields[3]);
         List<String> routes = Routes.candidates(p, hosts, kind == 1);
         for (int index = 0; index <= routes.size(); index++) {
             String host = index == routes.size() ? Routes.discover(c,fields[2]) : routes.get(index);
             if (host == null) break;
-            if (!enabled(p, kind, link, start)) throw new Rejected("Slanje je isključeno.");
+            if (!enabled(p, kind, link, start)) throw new Rejected(Status.DISABLED);
             try (SSLSocket socket = (SSLSocket) factory.createSocket()) {
                 socket.connect(new InetSocketAddress(host, 47616), 2200);
                 socket.setSoTimeout(3200);
@@ -100,12 +101,12 @@ final class Link {
                     String id = hex(MessageDigest.getInstance("SHA-256").digest(key)).substring(0,8);
                     fields[3] = hex(key);
                     if (!p.edit().clear().putString("link", String.join("|",fields)).putString("id",id).putString("routes",host).commit())
-                        throw new Rejected("Veza nije sačuvana.");
+                        throw new Rejected(Status.SAVE_FAILED);
                     return;
                 }
                 out.writeInt(data.length);
                 for (int offset = 0; offset < data.length; offset += 65536) {
-                    if (!enabled(p,kind,link,start) || kind == 4 && !Transfers.access(c)) throw new Rejected("Slanje je isključeno.");
+                    if (!enabled(p,kind,link,start) || kind == 4 && !Transfers.access(c)) throw new Rejected(Status.DISABLED);
                     out.write(data, offset, Math.min(65536, data.length-offset));
                 }
                 out.flush();
@@ -116,6 +117,6 @@ final class Link {
             } catch (Rejected e) { throw e; }
             catch (IOException ignored) {}
         }
-        throw new IOException("PC nije dostupan.");
+        throw new IOException();
     }
 }

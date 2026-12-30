@@ -5,9 +5,13 @@
 
 Send pictures, screenshots and text from Android or iPhone to a Windows gallery over Wi-Fi or Tailscale.
 
-**Windows 0.8.1 · Android 10+ · iOS 16+**
+**Windows 0.8.1 · Android 1.0.2 (Android 10+) · iOS 16+**
 
-[Download the latest release](https://github.com/spixyy7/spona/releases/latest) for Windows, Android or iPhone. The iPhone package needs device signing before installation.
+[Download Android 1.0.2](https://github.com/spixyy7/spona/releases/tag/android-v1.0.2) or [get the Windows and iPhone packages](https://github.com/spixyy7/spona/releases/latest). The iPhone package needs device signing before installation.
+
+## Android language
+
+Tap the language button in the top-right corner, before or after pairing. Choose **English**, **Srpski** (Latin script) or **Follow device language**. A Serbian device locale uses Serbian, and other device languages default to English. On Android 13 and newer, the selection is also available in Android’s per-app language settings. Switching languages keeps your pairing and sharing preferences.
 </div>
 
 ## Pair a phone
@@ -32,9 +36,9 @@ For a new Tailscale installation, make one transfer while both routes are availa
 
 | On the phone | What happens |
 | --- | --- |
-| **Odabrane slike** | Pick images on Android and confirm the selection. On iOS the selected image is sent immediately as a JPEG. |
-| **Tekst** | Type or paste text and tap **Pošalji tekst**. Open **Phones → Copy last text** on Windows to copy it. Spona does not read the mobile clipboard in the background. |
-| **Novi snimci ekrana** | Allow full photo access to detect screenshots taken after you enable the switch. Screenshots can contain sensitive information. Turn this off before taking a private screenshot. |
+| **Selected photos** / **Odabrane slike** | Pick images on Android and confirm the selection. On iOS the selected image is sent immediately as a JPEG. |
+| **Text** / **Tekst** | Type or paste text and tap **Send text** or **Pošalji tekst**. Open **Phones → Copy last text** on Windows to copy it. Spona does not read the mobile clipboard in the background. |
+| **New screenshots** / **Novi snimci ekrana** | Allow full photo access to detect screenshots taken after you enable the switch. Screenshots can contain sensitive information. Turn this off before taking a private screenshot. |
 
 Android also accepts images and plain text from the system Share sheet. A share opens Spona for confirmation. The Android picker accepts up to 25 images per selection.
 
