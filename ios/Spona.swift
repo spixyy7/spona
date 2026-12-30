@@ -199,6 +199,12 @@ struct Home: View {
             } catch {
                 DispatchQueue.main.async {
                     busy = false
+                    if let reason = error as? Failure, reason == .denied || reason == .large,
+                       let asset, let date = asset.creationDate, shots, since == start, link?.token == info.token {
+                        let time = date.timeIntervalSince1970
+                        seen = (time == since ? seen : "") + "|" + asset.localIdentifier + "|"
+                        since = time
+                    }
                     status = (error as? Failure)?.rawValue ?? "Prenos nije uspeo."
                 }
             }
