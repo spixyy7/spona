@@ -1,0 +1,18 @@
+name: iOS build
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash ios/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spona-iOS
+          path: build/Spona.ipa
+          retention-days: 3
