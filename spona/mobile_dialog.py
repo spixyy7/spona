@@ -1,6 +1,5 @@
 import io
 import os
-import threading
 import time
 from pathlib import Path
 
@@ -10,7 +9,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from .dialogs import StyledDialog
-from .mobile import Receiver, Server, addresses
+from .mobile import NetworkMonitor, Receiver
 
 
 class MobileDialog(StyledDialog):
@@ -21,24 +20,21 @@ class MobileDialog(StyledDialog):
         self.setWindowTitle("Spona  ·  Phones")
         home = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local")) / "Spona" / "Mobile"
         self.receiver = Receiver(home, parent._folder)
-        self.servers = {}
+        self.monitor = NetworkMonitor(self.receiver)
+        self.monitor.start()
         self.previous = None
+        self.displayed = None
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
         title = QLabel("Phone sharing")
         title.setObjectName("dialogTitle")
         layout.addWidget(title)
-        note = QLabel("Choose networks, scan the code in Spona and check the matching phone ID. Only checked phones can send.")
+        self.networks = QLabel("Detecting networks…")
+        self.networks.setWordWrap(True)
+        layout.addWidget(self.networks)
+        note = QLabel("Scan the QR code in Spona and check the matching phone ID. Only checked phones can send.")
         note.setWordWrap(True)
         layout.addWidget(note)
-        for name, host in addresses():
-            box = QCheckBox(f"{name}    {host}")
-            layout.addWidget(box)
-            box.toggled.connect(lambda active, h=host, b=box: self.toggle(h, b, active))
-            saved = parent._settings.get("mobile_networks", [])
-            if name in saved:
-                box.setChecked(True)
-            box.setProperty("network", name)
         self.phones = QVBoxLayout()
         layout.addLayout(self.phones)
         self.code = QLabel()
@@ -70,40 +66,22 @@ class MobileDialog(StyledDialog):
         if self.receiver.text:
             self.owner._set_clipboard_text(self.receiver.text, "mobile")
 
-    def toggle(self, host, box, active):
-        self.receiver.expires = 0
-        if active:
-            try:
-                server = Server(host, self.receiver)
-                server.start()
-                self.servers[host] = server
-            except OSError:
-                box.setChecked(False)
-                QMessageBox.warning(self, "Spona", "Address unavailable. Close any other receiver and try again.")
-        elif host in self.servers:
-            server = self.servers.pop(host)
-            threading.Thread(target=self.stop, args=(server,), daemon=True).start()
-        if box.property("network"):
-            names = [b.property("network") for b in self.findChildren(QCheckBox) if b.property("network") and b.isChecked()]
-            self.owner._settings.set("mobile_networks", names)
-
-    @staticmethod
-    def stop(server):
-        server.shutdown()
-        server.server_close()
-
     def pair(self):
-        if not self.servers:
-            QMessageBox.information(self, "Spona", "Select at least one network first.")
+        routes = self.monitor.active
+        if not routes:
+            QMessageBox.information(self, "Spona", "Connect to Wi-Fi, Ethernet or Tailscale and try again.")
             return
+        self.receiver.invite(self.receiver.candidates())
+        self.refresh()
+
+    def draw_code(self, hosts):
         code = qrcode.QRCode(box_size=4, border=4)
-        code.add_data(self.receiver.invite(list(self.servers)))
+        code.add_data("spona1|" + ",".join(hosts) + "|" + self.receiver.pin.hex() + "|" + self.receiver.code.hex())
         data = io.BytesIO()
         code.make_image().save(data, format="PNG")
         pixmap = QPixmap()
         pixmap.loadFromData(data.getvalue())
         self.code.setPixmap(pixmap)
-        self.refresh()
 
     def remove_phone(self, key):
         if QMessageBox.question(self, "Spona", f"Disconnect phone {key[:8]}?") == QMessageBox.StandardButton.Yes:
@@ -117,6 +95,14 @@ class MobileDialog(StyledDialog):
 
     def refresh(self):
         receiver = self.receiver
+        active = self.monitor.active
+        names = list(dict.fromkeys(active.values()))
+        summary = "Automatic   ·   " + ("  +  ".join(names) or "Waiting for a network")
+        if self.monitor.failed:
+            summary += "\nUnavailable: " + ", ".join(self.monitor.failed)
+        if receiver.last_route:
+            summary += "\nLast transfer via " + receiver.last_route
+        self.networks.setText(summary)
         while not receiver.arrivals.empty():
             path = receiver.arrivals.get()
             if path is None:
@@ -146,11 +132,18 @@ class MobileDialog(StyledDialog):
                 layout.addWidget(remove)
                 self.phones.addWidget(row)
         seconds = max(0, int(receiver.expires - time.monotonic()))
-        self.code.setVisible(bool(seconds))
-        if not seconds:
+        visible = bool(seconds and active)
+        self.code.setVisible(visible)
+        if visible:
+            current_code = (self.receiver.code, self.receiver.candidates())
+            if current_code != self.displayed:
+                self.draw_code(current_code[1])
+                self.displayed = current_code
+        else:
+            self.displayed = None
             self.code.clear()
         self.status.setText(f"Expires in {seconds // 60}:{seconds % 60:02}" if seconds else
-                            receiver.status or f"Listening on {len(self.servers)} networks")
+                            receiver.status or ("Ready to pair" if active else "Checking again automatically…"))
         self.preview.setText((receiver.text or "")[:120])
         self.copy.setEnabled(bool(receiver.text))
         if self.isVisible():

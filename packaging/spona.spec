@@ -1,5 +1,6 @@
 # PyInstaller recipe for Spona.exe. Run by packaging/build.py.
 import re
+from PyInstaller.utils.hooks import collect_submodules
 import sys
 from pathlib import Path
 
@@ -27,6 +28,7 @@ UNUSED = re.compile(
 analysis = Analysis(
     [str(ROOT / "Spona.pyw")],
     pathex=[str(ROOT)],
+    hiddenimports=collect_submodules("zeroconf"),
     datas=[
         (str(ROOT / "spona" / "clip_helper.dex"), "spona"),
         (str(ROOT / "build" / "tools" / "ios.exe"), "spona"),

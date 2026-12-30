@@ -87,6 +87,7 @@ struct Home: View {
                             photos = false
                             messages = false
                             shots = false
+                            UserDefaults.standard.removeObject(forKey: link.routeKey)
                             self.link = nil
                             text = ""
                             try? FileManager.default.removeItem(at: LinkInfo.file)

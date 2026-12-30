@@ -1115,7 +1115,7 @@ class MainWindow(QMainWindow):
         if not self._has_adb and not self._devices:
             return (
                 "Connect a phone",
-                "Open Phones, select a network and scan the QR code in Spona on Android or iPhone.",
+                "Open Phones and scan the QR code in Spona on Android or iPhone.",
             )
         if self._adb_error and not remote:
             return "adb is not working", self._adb_error
@@ -2938,6 +2938,7 @@ class MainWindow(QMainWindow):
         self._settings.set("geometry", bytes(self.saveGeometry().toBase64()).decode("ascii"))
         if self._fullscreen is not None:
             self._fullscreen.close()
+        self._mobile.monitor.stopped.set()
         self._link.stop()
         self._stop_workers()
         clear_copies()

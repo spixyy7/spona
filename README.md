@@ -5,18 +5,28 @@
 
 Send pictures, screenshots and text from Android or iPhone to a Windows gallery over Wi-Fi or Tailscale.
 
-**Windows 0.8.0 · Android 10+ · iOS 16+**
+**Windows 0.8.1 · Android 10+ · iOS 16+**
+
+[Download the latest release](https://github.com/spixyy7/spona/releases/latest) for Windows, Android or iPhone. The iPhone package needs device signing before installation.
 </div>
 
 ## Pair a phone
 
 1. Start Spona on Windows. Choose **Change** to set a save folder, then open **Phones** or press **F5**.
-2. Check the network you want to use. Select Wi-Fi for a local connection or Tailscale for a connection across networks. The phone must be able to reach the PC on that network.
+2. Spona automatically detects Wi-Fi, wired LAN and Tailscale. Wait for the network names to appear. At least one route must be reachable from the phone.
 3. Click **Show one-time QR code**. Scan it inside Spona on your phone. On Android you can also choose a saved QR image. Use only a code displayed by your own computer.
 4. Compare the eight-character phone ID on both screens. Check that phone on the PC. A newly paired phone starts unchecked.
 5. Enable only the kinds of data you want to send on the phone. All three switches start off.
 
 Keep the Windows app running. You can close the Phones panel after pairing. Uncheck a phone to pause receipt, use **Forget** to revoke that device, or use **Disconnect all phones** to revoke every device. To switch computers, disconnect in the mobile app and pair again.
+
+## Automatic network switching
+
+Spona checks Windows adapters every three seconds. It listens on the available networks and stops listening on addresses that disappear. The phone tries the last working route first, then the other known addresses. If Tailscale disconnects while you are on the same Wi-Fi, the next transfer can go directly over Wi-Fi. When you leave home, keep Tailscale connected on both devices. The Phones panel shows the last successful route.
+
+The receiver shares updated addresses with the paired phone after a successful transfer. It remembers the last Tailscale address for future pairing. If the local address changes and saved addresses fail, the app tries local discovery using Bonjour/mDNS and verifies the same pinned certificate. A network change does not approve a new phone or turn on sharing.
+
+For a new Tailscale installation, make one transfer while both routes are available so the phone can learn the new address. If no saved address works and the network blocks local discovery, pair again with a fresh code.
 
 ## Sending
 
@@ -50,7 +60,7 @@ Pairing uses a five-minute single-use invitation containing local connection det
 
 The Windows identity and paired-device state live under `%LOCALAPPDATA%\Spona\Mobile`. Preferences live under `%APPDATA%\Spona`. A new installation generates its own identity. The repository contains no preconfigured receiver. Pairing authenticates possession of a credential and does not attest the installed app binary.
 
-Only selected local IPv4 interfaces listen on TCP 47616. No public port forwarding is needed. If pairing fails, check the selected interface, local firewall rules and Tailscale access. If addresses have changed, reopen Spona and pair with a fresh code. Keep the certificate, device data, QR screenshots and signing files outside source control.
+Spona listens on TCP 47616 on detected private Wi-Fi, Ethernet and Tailscale IPv4 addresses. Local discovery advertises an opaque service name and port on the LAN over multicast DNS. No public port forwarding is needed. If pairing fails, check local network permissions, client isolation, firewall rules and Tailscale access. Keep the certificate, device data, QR screenshots and signing files outside source control.
 
 ### Moving from 0.7
 

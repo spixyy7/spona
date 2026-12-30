@@ -5,11 +5,12 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PIL import Image
 
-from spona.mobile import LIMIT, Receiver, Server, digest
+from spona.mobile import LIMIT, NetworkMonitor, Receiver, Server, addresses, digest
 
 
 class MobileTests(unittest.TestCase):
@@ -94,3 +95,54 @@ class MobileTests(unittest.TestCase):
                 self.assertEqual(digest(client.getpeercert(binary_form=True)), self.receiver.pin)
                 client.sendall(b"\x01" + self.code)
                 self.assertEqual(client.recv(1), b"Y")
+
+    def test_detect_live_interfaces_only(self):
+        adapters = {
+            "Wi-Fi": "192.168.3.7",
+            "Tailscale": "100.99.8.7",
+            "Ethernet": "10.0.0.7",
+            "vEthernet (WSL)": "172.23.1.1",
+            "Wi-Fi 2": "203.0.113.5",
+            "Other VPN": "10.0.0.5",
+        }
+        stats = {name: SimpleNamespace(isup=name != "Ethernet") for name in adapters}
+        items = {name: [SimpleNamespace(family=socket.AF_INET, address=ip)] for name, ip in adapters.items()}
+        with patch("spona.mobile.psutil.net_if_stats", return_value=stats), patch(
+            "spona.mobile.psutil.net_if_addrs", return_value=items
+        ):
+            self.assertEqual(addresses(), {"192.168.3.7": "Wi-Fi", "100.99.8.7": "Tailscale"})
+
+    def test_handover_preserves_selected_phone_and_updates_routes(self):
+        key = self.pair()
+        self.receiver.select(digest(key).hex(), True)
+        monitor = NetworkMonitor(self.receiver)
+        wifi = {"192.168.3.7": "Wi-Fi"}
+        tail = {"100.99.8.7": "Tailscale"}
+        with patch("spona.mobile.Server") as server, patch.object(monitor, "advertise"):
+            monitor.update(wifi | tail)
+            monitor.update(wifi | tail)
+            self.assertEqual(server.call_count, 2)
+            monitor.update(tail)
+            self.assertEqual(monitor.active, tail)
+            self.assertEqual(server.return_value.shutdown.call_count, 1)
+            self.assertEqual(self.request(3, key, b"tail"), b"YY" + bytes([1, 100, 99, 8, 7]))
+            monitor.update({})
+            self.assertFalse(monitor.active)
+            monitor.update(wifi)
+            self.assertEqual(self.request(3, key, b"wifi"), b"YY" + bytes([2, 192, 168, 3, 7, 100, 99, 8, 7]))
+            self.assertEqual(self.receiver.text, "wifi")
+            self.assertEqual(Receiver(self.home, lambda: self.gallery).tail, "100.99.8.7")
+            monitor.update({})
+
+    def test_unavailable_adapter_retried(self):
+        monitor = NetworkMonitor(self.receiver)
+        with patch("spona.mobile.Server") as server, patch.object(monitor, "advertise"):
+            server.side_effect = OSError("Unavailable")
+            monitor.update({"10.0.0.8": "Wi-Fi"})
+            self.assertFalse(monitor.active)
+            self.assertEqual(monitor.failed, ("Wi-Fi",))
+            server.side_effect = None
+            monitor.update({"10.0.0.8": "Wi-Fi"})
+            self.assertEqual(monitor.active, {"10.0.0.8": "Wi-Fi"})
+            self.assertFalse(monitor.failed)
+            monitor.update({})

@@ -16,6 +16,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from PIL import Image
+from zeroconf import IPVersion, ServiceInfo, Zeroconf
 
 PORT = 47616
 NETWORKS = tuple(map(ipaddress.ip_network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")))
@@ -23,12 +24,96 @@ LIMIT = 32 * 1024 * 1024
 
 
 def addresses():
-    found = []
+    active = psutil.net_if_stats()
+    found = {}
     for name, items in psutil.net_if_addrs().items():
+        if not active.get(name) or not active[name].isup:
+            continue
+        label = name.lower().replace("-", "").replace(" ", "")
         for item in items:
-            if item.family == socket.AF_INET and any(ipaddress.ip_address(item.address) in n for n in NETWORKS):
-                found.append((name, item.address))
-    return sorted(found, key=lambda pair: ("tailscale" not in pair[0].lower(), "wi-fi" not in pair[0].lower()))
+            if item.family != socket.AF_INET:
+                continue
+            ip = ipaddress.ip_address(item.address)
+            if label.startswith("tailscale") and ip in NETWORKS[-1]:
+                found[item.address] = "Tailscale"
+            elif label.startswith(("wifi", "wlan", "wireless", "ethernet", "en0", "eth0", "wlp")) and any(
+                ip in n for n in NETWORKS[:3]
+            ):
+                found[item.address] = "Ethernet" if label.startswith("eth") else "Wi-Fi"
+    return dict(sorted(found.items(), key=lambda pair: pair[1] == "Tailscale")[:12])
+
+
+class NetworkMonitor:
+    def __init__(self, receiver):
+        self.receiver = receiver
+        self.servers = {}
+        self.active = {}
+        self.failed = ()
+        self.advertiser = None
+        self.advertised = ()
+        self.stopped = threading.Event()
+
+    def start(self):
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        try:
+            while not self.stopped.is_set():
+                try:
+                    self.update(addresses())
+                except (OSError, psutil.Error):
+                    self.update({})
+                self.stopped.wait(3)
+        finally:
+            self.update({})
+
+    def update(self, routes):
+        for host in set(self.servers) - routes.keys():
+            server = self.servers.pop(host)
+            server.shutdown()
+            server.server_close()
+        for host in routes:
+            if host not in self.servers:
+                try:
+                    server = Server(host, self.receiver)
+                    server.start()
+                    self.servers[host] = server
+                except OSError:
+                    continue
+        active = {ip: name for ip, name in routes.items() if ip in self.servers}
+        self.failed = tuple(routes[ip] for ip in routes if ip not in active)
+        self.receiver.routes = active
+        for ip, name in active.items():
+            if name == "Tailscale" and self.receiver.tail != ip:
+                self.receiver.tail = ip
+                try:
+                    self.receiver.tail_file.write_text(ip)
+                except OSError:
+                    pass
+        self.active = active
+        local = tuple(ip for ip, name in active.items() if name != "Tailscale")
+        if local != self.advertised:
+            self.advertise(local)
+
+    def advertise(self, local):
+        if self.advertiser:
+            self.advertiser.close()
+            self.advertiser = None
+        self.advertised = ()
+        if not local:
+            return
+        name = "spona-" + self.receiver.pin.hex()[:16]
+        service = "_spona._tcp.local."
+        try:
+            self.advertiser = Zeroconf(interfaces=list(local), ip_version=IPVersion.V4Only)
+            info = ServiceInfo(service, name + "." + service, port=PORT, server=name + ".local.",
+                               parsed_addresses=list(local))
+            self.advertiser.register_service(info, strict=False)
+            self.advertised = local
+        except Exception:
+            if self.advertiser:
+                self.advertiser.close()
+                self.advertiser = None
 
 
 def digest(data):
@@ -40,6 +125,16 @@ class Receiver:
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.folder = folder
         self.arrivals = SimpleQueue()
+        self.routes = {}
+        self.tail_file = home / "last-tailnet.txt"
+        self.tail = None
+        try:
+            saved = ipaddress.ip_address(self.tail_file.read_text().strip())
+            if saved in NETWORKS[-1]:
+                self.tail = str(saved)
+        except (OSError, ValueError):
+            pass
+        self.last_route = ""
         self.lock = threading.Lock()
         self.slots = threading.BoundedSemaphore(4)
         self.devices = home / "paired.json"
@@ -101,7 +196,19 @@ class Receiver:
             self.text = None
             self.status = "Phone disconnected"
 
-    def handle(self, stream, send):
+    def candidates(self):
+        hosts = list(self.routes)
+        if self.tail and self.tail not in hosts:
+            hosts.append(self.tail)
+        return hosts[:12]
+
+    def confirmation(self):
+        hosts = self.candidates()
+        if not hosts:
+            return b"Y"
+        return b"Y" + bytes([len(hosts)]) + b"".join(socket.inet_aton(ip) for ip in hosts)
+
+    def handle(self, stream, send, host=None):
         header = stream.read(33)
         if len(header) != 33:
             return
@@ -138,13 +245,14 @@ class Receiver:
                 send(b"B")
                 return
             with self.lock:
-                if not self.tokens.get(auth):
+                if not self.tokens.get(auth) or (host and host not in self.routes):
                     send(b"N")
                     return
                 self.text = text
                 self.arrivals.put(None)
                 self.status = time.strftime("%H:%M:%S") + "   Text from phone " + auth[:8]
-            send(b"Y")
+            self.last_route = self.routes.get(host, "")
+            send(self.confirmation())
             return
         try:
             with Image.open(io.BytesIO(payload), formats=("PNG", "JPEG", "WEBP")) as image:
@@ -156,7 +264,7 @@ class Receiver:
             send(b"B")
             return
         with self.lock:
-            if not self.tokens.get(auth):
+            if not self.tokens.get(auth) or (host and host not in self.routes):
                 send(b"N")
                 return
             folder = self.folder()
@@ -174,7 +282,8 @@ class Receiver:
                 return
             self.status = time.strftime("%H:%M:%S") + "   " + path.name
             self.arrivals.put(path)
-        send(b"Y")
+        self.last_route = self.routes.get(host, "")
+        send(self.confirmation())
 
 
 class Connection(socketserver.BaseRequestHandler):
@@ -184,7 +293,7 @@ class Connection(socketserver.BaseRequestHandler):
         try:
             with receiver.tls.wrap_socket(self.request, server_side=True) as sock:
                 with sock.makefile("rb") as stream:
-                    receiver.handle(stream, sock.sendall)
+                    receiver.handle(stream, sock.sendall, self.server.server_address[0])
         except OSError:
             pass
 
@@ -209,4 +318,4 @@ class Server(socketserver.ThreadingTCPServer):
             self.receiver.slots.release()
 
     def start(self):
-        threading.Thread(target=self.serve_forever, daemon=True).start()
+        threading.Thread(target=self.serve_forever, args=(0.1,), daemon=True).start()

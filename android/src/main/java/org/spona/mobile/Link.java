@@ -6,6 +6,7 @@ import java.net.*;
 import java.security.*;
 import java.security.cert.*;
 import javax.net.ssl.*;
+import java.util.List;
 
 final class Link {
     static final int LIMIT = 32 * 1024 * 1024;
@@ -77,12 +78,16 @@ final class Link {
         for (String host : hosts) if (!valid(host)) throw new Rejected("Adresa nije privatna.");
         SSLSocketFactory factory = pinned(decode(fields[2]));
         byte[] token = decode(fields[3]);
-        for (String host : hosts) {
+        List<String> routes = Routes.candidates(p, hosts, kind == 1);
+        for (int index = 0; index <= routes.size(); index++) {
+            String host = index == routes.size() ? Routes.discover(c,fields[2]) : routes.get(index);
+            if (host == null) break;
             if (!enabled(p, kind, link, start)) throw new Rejected("Slanje je isključeno.");
             try (SSLSocket socket = (SSLSocket) factory.createSocket()) {
                 socket.connect(new InetSocketAddress(host, 47616), 2200);
-                socket.setSoTimeout(12000);
+                socket.setSoTimeout(3200);
                 socket.startHandshake();
+                socket.setSoTimeout(15000);
                 DataOutputStream out = new DataOutputStream(socket.getOutputStream());
                 DataInputStream in = new DataInputStream(socket.getInputStream());
                 out.writeByte(kind);
@@ -94,7 +99,7 @@ final class Link {
                     in.readFully(key);
                     String id = hex(MessageDigest.getInstance("SHA-256").digest(key)).substring(0,8);
                     fields[3] = hex(key);
-                    if (!p.edit().clear().putString("link", String.join("|",fields)).putString("id",id).commit())
+                    if (!p.edit().clear().putString("link", String.join("|",fields)).putString("id",id).putString("routes",host).commit())
                         throw new Rejected("Veza nije sačuvana.");
                     return;
                 }
@@ -105,6 +110,8 @@ final class Link {
                 }
                 out.flush();
                 ack(in);
+                socket.setSoTimeout(800);
+                Routes.remember(p,link,host,in);
                 return;
             } catch (Rejected e) { throw e; }
             catch (IOException ignored) {}

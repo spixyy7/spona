@@ -23,11 +23,7 @@ struct LinkInfo: Codable {
         let fields = qr.components(separatedBy: "|")
         guard fields.count == 4, fields[0] == "spona1" else { throw Failure.invalid }
         hosts = fields[1].components(separatedBy: ",")
-        guard (1...12).contains(hosts.count), hosts.allSatisfy({ host in
-            guard let bytes = IPv4Address(host)?.rawValue else { return false }
-            return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
-                (bytes[0] == 192 && bytes[1] == 168) || (bytes[0] == 100 && (64...127).contains(bytes[1]))
-        }) else { throw Failure.invalid }
+        guard (1...12).contains(hosts.count), hosts.allSatisfy(Self.valid) else { throw Failure.invalid }
         func decode(_ value: String) throws -> Data {
             let bytes = Array(value.utf8)
             guard bytes.count == 64 else { throw Failure.invalid }
@@ -40,6 +36,42 @@ struct LinkInfo: Codable {
         }
         pin = try decode(fields[2])
         token = try decode(fields[3])
+    }
+
+    static func valid(_ host: String) -> Bool {
+        guard let bytes = IPv4Address(host)?.rawValue else { return false }
+        return bytes[0] == 10 || (bytes[0] == 172 && (16...31).contains(bytes[1])) ||
+            (bytes[0] == 192 && bytes[1] == 168) || (bytes[0] == 100 && (64...127).contains(bytes[1]))
+    }
+
+    var routeKey: String { "routes." + identifier }
+
+    var serviceName: String {
+        "spona-" + pin.prefix(8).map { String(format: "%02x", $0) }.joined()
+    }
+
+    func receiveRoutes(_ connection: NWConnection, host: String?) {
+        let done = DispatchSemaphore(value: 0)
+        var discovered = [String]()
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { head, _, _, _ in
+            guard let count = head?.first, (1...12).contains(count) else { done.signal(); return }
+            let length = Int(count) * 4
+            connection.receive(minimumIncompleteLength: length, maximumLength: length) { bytes, _, _, _ in
+                if let bytes, bytes.count == length {
+                    for index in stride(from: 0, to: length, by: 4) {
+                        let ip = bytes[index..<index+4].map { String($0) }.joined(separator: ".")
+                        if Self.valid(ip) { discovered.append(ip) }
+                    }
+                }
+                done.signal()
+            }
+        }
+        guard done.wait(timeout: .now() + 1) == .success else { return }
+        if let host {
+            discovered.removeAll { $0 == host }
+            discovered.insert(host, at: 0)
+        }
+        if !discovered.isEmpty { UserDefaults.standard.set(discovered, forKey: routeKey) }
     }
 
     static var file: URL {
@@ -59,7 +91,13 @@ struct LinkInfo: Codable {
         guard kind == 1 || (!data.isEmpty && data.count <= (kind == 3 ? 65536 : 33554432)) else {
             throw Failure.large
         }
-        for host in hosts {
+        let previous = kind == 1 ? [] : UserDefaults.standard.stringArray(forKey: routeKey) ?? []
+        var candidates = [String]()
+        for host in previous + hosts where Self.valid(host) && !candidates.contains(host) {
+            candidates.append(host)
+        }
+        for index in 0...candidates.count {
+            let host = index < candidates.count ? candidates[index] : nil
             if !allowed() { throw Failure.cancelled }
             let queue = DispatchQueue(label: "org.spona.tls")
             let tls = NWProtocolTLS.Options()
@@ -68,8 +106,9 @@ struct LinkInfo: Codable {
                 guard let cert = chain?.first else { complete(false); return }
                 complete(Data(SHA256.hash(data: SecCertificateCopyData(cert) as Data)) == pin)
             }, queue)
-            let connection = NWConnection(host: NWEndpoint.Host(host), port: 47616,
-                                          using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
+            let endpoint: NWEndpoint = host.map { .hostPort(host: NWEndpoint.Host($0), port: 47616) }
+                ?? .service(name: serviceName, type: "_spona._tcp", domain: "local.", interface: nil)
+            let connection = NWConnection(to: endpoint, using: NWParameters(tls: tls, tcp: NWProtocolTCP.Options()))
             defer { connection.cancel() }
             let ready = DispatchSemaphore(value: 0)
             connection.stateUpdateHandler = { state in
@@ -102,10 +141,16 @@ struct LinkInfo: Codable {
                 guard result.count == count, result.first == 89 else { throw Failure.offline }
                 return Data(result.dropFirst())
             }
-            let response = try send(Data([kind]) + token, kind == 1 ? 33 : 1)
-            if kind == 1 { return response }
-            var length = UInt32(data.count).bigEndian
-            return try send(Data(bytes: &length, count: 4) + data, 1)
+            do {
+                let response = try send(Data([kind]) + token, kind == 1 ? 33 : 1)
+                if kind == 1 { return response }
+                var length = UInt32(data.count).bigEndian
+                let receipt = try send(Data(bytes: &length, count: 4) + data, 1)
+                receiveRoutes(connection, host: host)
+                return receipt
+            } catch Failure.offline {
+                continue
+            }
         }
         throw Failure.offline
     }

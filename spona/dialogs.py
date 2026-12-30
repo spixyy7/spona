@@ -163,7 +163,7 @@ class SettingsDialog(StyledDialog):
         columns.addLayout(gallery, 1)
         columns.addLayout(computers, 1)
         layout.addLayout(columns)
-        help_text = QLabel("Phone sharing\n\nOpen Phones in the main window to choose networks and paired devices. Enable pictures, text or screenshots separately on each phone. USB debugging is not needed.")
+        help_text = QLabel("Phone sharing\n\nOpen Phones to manage paired devices. Wi-Fi and Tailscale are detected automatically. Enable pictures, text or screenshots separately on each phone. USB debugging is not needed.")
         help_text.setWordWrap(True)
         phones.addWidget(help_text)
         self._section(

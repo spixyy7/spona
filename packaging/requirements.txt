@@ -4,3 +4,4 @@ cryptography>=44
 Pillow>=12.2
 qrcode>=8
 psutil>=6
+zeroconf>=0.145

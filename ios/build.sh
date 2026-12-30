@@ -11,10 +11,11 @@ import plistlib
 from pathlib import Path
 
 info = dict(CFBundleIdentifier="org.spona.mobile", CFBundleName="Spona", CFBundleDisplayName="Spona",
-            CFBundleExecutable="Spona", CFBundleVersion="1", CFBundleShortVersionString="1.0.0",
+            CFBundleExecutable="Spona", CFBundleVersion="2", CFBundleShortVersionString="1.0.1",
             CFBundleInfoDictionaryVersion="6.0", CFBundlePackageType="APPL", MinimumOSVersion="16.0",
             CFBundleSupportedPlatforms=["iPhoneOS"], UIDeviceFamily=[1, 2], UILaunchScreen={},
             CFBundleIconFiles=["AppIcon60x60", "AppIcon76x76"], UIRequiresFullScreen=True,
+            NSBonjourServices=["_spona._tcp"],
             NSCameraUsageDescription="Scan the one-time pairing code on your computer.",
             NSLocalNetworkUsageDescription="Connect directly to your selected Spona computer.",
             NSPhotoLibraryUsageDescription="Send new screenshots only when you enable screenshot sharing.")
