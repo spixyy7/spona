@@ -216,7 +216,7 @@ class DeviceBar(QWidget):
         self._empty_dot.setPixmap(dot_icon(IDLE).pixmap(QSize(10, 10)))
         self._empty = QLabel("No phone connected", self)
         self._empty.setObjectName("muted")
-        self._add_button = tool_button(Glyph.ADD, "Connect a phone over Tailscale", self.add_requested.emit, icon_size=16)
+        self._add_button = tool_button(Glyph.ADD, "Pair a phone with a QR code", self.add_requested.emit, icon_size=16)
         self._divider = separator(20)
         self._divider.setParent(self)
         self._this_pc = Chip(Glyph.PC, self, menu=True)

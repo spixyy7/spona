@@ -1,1 +1,5 @@
 PySide6>=6.8
+cryptography>=44
+Pillow>=12.2
+qrcode>=8
+psutil>=6

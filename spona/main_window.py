@@ -15,6 +15,7 @@ from PySide6.QtGui import QActionGroup, QDesktopServices, QDrag, QGuiApplication
 from PySide6.QtWidgets import QApplication, QFileDialog, QFrame, QHBoxLayout, QMainWindow, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from . import __version__
+from .mobile_dialog import MobileDialog
 from .adb import Adb, Device, UnlockOutcome, find_adb, normalize_address
 from .devices import DeviceBar, state_text
 from .dialogs import (
@@ -446,7 +447,7 @@ class MainWindow(QMainWindow):
             self._settings.set("pending_trash", list(self._pending_trash))
             self._pending_timer.start()
         self._show_delete_mode()
-        self._start_adb()
+        self._mobile = MobileDialog(self)
         tidy_folder(RELAY_FOLDER)
         clear_copies()
         if self._pc["pc_sharing"]:
@@ -478,10 +479,10 @@ class MainWindow(QMainWindow):
         self._device_bar.unlock_requested.connect(self._unlock_serial)
         self._device_bar.lock_requested.connect(self._lock_serial)
         self._device_bar.forget_secret_requested.connect(self._forget_secret)
-        self._device_bar.add_requested.connect(self.open_network_dialog)
+        self._device_bar.add_requested.connect(self.open_mobile)
         self._device_bar.forget_network_requested.connect(self._forget_network_address)
         self._device_bar.blocked.connect(self._on_blocked_device)
-        self._adb_button = tool_button(Glyph.SEARCH, "Pick adb.exe manually", self._pick_adb, text="Find adb.exe")
+        self._adb_button = tool_button(Glyph.ADD, "Pair a phone or change permissions", self.open_mobile, text="Phones")
         self._adb_button.hide()
         self._path_button = tool_button(Glyph.FOLDER, "", self.open_folder, text=" ")
         self._path_button.setObjectName("path")
@@ -594,6 +595,10 @@ class MainWindow(QMainWindow):
         bottom_layout.addWidget(self._capture_button)
         bottom_layout.addWidget(self._unlock_button)
         bottom_layout.addWidget(receive_box)
+        receive_box.hide()
+        self._capture_button.hide()
+        self._unlock_button.hide()
+        self._auto_copy_button.hide()
         bottom_layout.addWidget(self._auto_copy_button)
         bottom_layout.addSpacing(8)
         bottom_layout.addWidget(self._info_label, 1)
@@ -638,7 +643,7 @@ class MainWindow(QMainWindow):
             "select_all": self.select_all_or_clear,
             "marker": self.open_marker,
             "fullscreen": self.toggle_fullscreen,
-            "unlock": self.unlock_selected,
+            "unlock": self.open_mobile,
             "previous": lambda: self._step(-1),
             "next": lambda: self._step(1),
             "first": lambda: self._gallery.go(0),
@@ -702,6 +707,11 @@ class MainWindow(QMainWindow):
         self._undo_button.setEnabled(action is not None)
         label = action.label if action is not None else "Nothing to undo"
         self._undo_button.setToolTip(f"{label}{self._keys.hint('undo')}")
+
+    def open_mobile(self) -> None:
+        self._mobile.show()
+        self._mobile.raise_()
+        self._mobile.activateWindow()
 
     def _start_adb(self, preferred: str | None = None) -> None:
         self._stop_workers()
@@ -949,7 +959,7 @@ class MainWindow(QMainWindow):
         source = self._clip_source if clipboard.ownsClipboard() else "user"
         mime = clipboard.mimeData()
         self._clipboard_to_phones(mime, self._clip_phone if source == "phone" else "")
-        if source not in ("peer", "phone"):
+        if source not in ("peer", "phone", "mobile"):
             self._clipboard_to_pcs(mime)
 
     def _clipboard_to_phones(self, mime, besides: str = "") -> None:
@@ -1105,7 +1115,7 @@ class MainWindow(QMainWindow):
         if not self._has_adb and not self._devices:
             return (
                 "Connect a phone",
-                "iPhone: plug it in and tap “Trust”. Android: install Android SDK Platform-Tools or click “Find adb.exe” above.",
+                "Open Phones, select a network and scan the QR code in Spona on Android or iPhone.",
             )
         if self._adb_error and not remote:
             return "adb is not working", self._adb_error
@@ -1150,7 +1160,7 @@ class MainWindow(QMainWindow):
         self._adb_button.setVisible(not self._has_adb)
 
     def capture(self) -> None:
-        self._start_capture(self._device_bar.selected())
+        self.open_mobile()
 
     def _capture_only(self, serial: str) -> None:
         device = next((device for device in self._devices if device.serial == serial and device.ready), None)
@@ -1953,7 +1963,7 @@ class MainWindow(QMainWindow):
             values,
             self._on_setting_changed,
             self._fullscreen or self,
-            network,
+            None,
             pcs,
             self.open_shortcuts,
             self._updater,
@@ -2110,13 +2120,13 @@ class MainWindow(QMainWindow):
         self._network_status(message[:1].upper() + message[1:], "error")
 
     def _hosting(self) -> bool:
-        return self._pc["pc_sharing"] and self._pc["pc_host"] and self._link.running
+        return False
 
     def _my_rank(self):
         return (self._pc_since, self._pc_id) if self._hosting() else None
 
     def _hosts(self) -> list:
-        return sorted((peer for peer in self._link.peers() if peer.host), key=lambda peer: peer.rank)
+        return []
 
     def _wants_for(self, identity: str) -> list[dict]:
         if not self._hosting():
@@ -2267,7 +2277,6 @@ class MainWindow(QMainWindow):
     def _show_this_pc_menu(self, position) -> None:
         menu = QMenu(self)
         options = (
-            ("pc_host", "Host  ·  lend my phones to my other PCs"),
             ("pc_send_clipboard", "Send what I copy"),
             ("pc_send_shots", "Send new screenshots"),
         )
@@ -2435,11 +2444,6 @@ class MainWindow(QMainWindow):
             "blob": self._on_blob,
             "shot": self._on_shot,
             "clip": self._on_clip,
-            "want": self._on_want,
-            "do": self._on_do,
-            "done": self._on_done,
-            "to_phone": self._on_to_phone,
-            "from_phone": self._on_from_phone,
         }
         handler = handlers.get(header.get("t"))
         if handler is not None:

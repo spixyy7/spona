@@ -40,7 +40,6 @@ CLIPBOARD_MODES = (
 )
 PC_OPTIONS = (
     ("pc_sharing", "Share with my other PCs"),
-    ("pc_host", "Host  ·  lend this PC's phones to them"),
     ("pc_send_clipboard", "Send what I copy"),
     ("pc_send_shots", "Send new screenshots"),
 )
@@ -164,27 +163,9 @@ class SettingsDialog(StyledDialog):
         columns.addLayout(gallery, 1)
         columns.addLayout(computers, 1)
         layout.addLayout(columns)
-        known = phones_known or []
-        self._section(
-            phones,
-            "phone_shots",
-            "Screenshots taken on the phone",
-            PHONE_SHOT_MODES,
-            values.get("phone_shots", "phone"),
-            "From an iPhone they are only copied. Delete one here with PC + phone and it goes from the iPhone too.",
-        )
-        self._scope_section(phones, "shots_phones", "From", values.get("shots_phones"), known)
-        self._section(
-            phones,
-            "clipboard_sync",
-            "Clipboard",
-            CLIPBOARD_MODES,
-            values.get("clipboard_sync", "off"),
-            "Copied text moves between this PC and your phones, over USB or Tailscale. An iPhone can't share its clipboard yet.",
-        )
-        self._scope_section(
-            phones, "clipboard_phones", "With", values.get("clipboard_phones"), [item for item in known if item.get("system") != "iOS"]
-        )
+        help_text = QLabel("Phone sharing\n\nOpen Phones in the main window to choose networks and paired devices. Enable pictures, text or screenshots separately on each phone. USB debugging is not needed.")
+        help_text.setWordWrap(True)
+        phones.addWidget(help_text)
         self._section(
             gallery,
             "copy_layout",

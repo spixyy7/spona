@@ -20,3 +20,10 @@ origins.json
 *.pem
 tskey*
 *.egg-info/
+.gradle/
+local.properties
+*.jks
+*.p12
+*.keystore
+*.apk
+*.aab

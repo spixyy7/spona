@@ -55,14 +55,14 @@ def normal(key: str) -> str:
 
 GROUPS = (("shots", "Screenshots"), ("browse", "Browse and folders"), ("draw", "While drawing"))
 ACTIONS = (
-    _action("capture", "Capture", "shots", "F5", "Space"),
+    _action("capture", "Phone sharing", "shots", "F5", "Space"),
     _action("undo", "Undo", "shots", "Ctrl+Z", scopes=(MAIN, DRAW)),
     _action("copy", "Copy", "shots", "Ctrl+C"),
     _action("delete", "Delete", "shots", "Delete"),
     _action("select_all", "Select all", "shots", "Ctrl+A"),
     _action("marker", "Marker on / off", "shots", "M"),
     _action("fullscreen", "Fullscreen", "shots", "F11", "F", "Return"),
-    _action("unlock", "Unlock phones", "shots", "Ctrl+U"),
+    _action("unlock", "Manage paired phones", "shots", "Ctrl+U"),
     _action("previous", "Previous", "browse", "Left", "Up", "PgUp"),
     _action("next", "Next", "browse", "Right", "Down", "PgDown"),
     _action("first", "First", "browse", "Home"),
