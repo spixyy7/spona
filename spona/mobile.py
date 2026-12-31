@@ -121,7 +121,8 @@ def digest(data):
 
 
 class Receiver:
-    def __init__(self, home, folder):
+    def __init__(self, home, folder, on_paired=None):
+        self.on_paired = on_paired
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.folder = folder
         self.arrivals = SimpleQueue()
@@ -219,10 +220,20 @@ class Receiver:
                     send(b"N")
                     return
                 token = secrets.token_bytes(32)
-                self.persist({**self.tokens, digest(token).hex(): False})
+                key = digest(token).hex()
+                previous = self.tokens
+                self.persist({**previous, key: False})
                 self.expires = 0
-                self.status = "Check the matching phone ID below"
-                send(b"Y" + token)
+                self.code = b""
+                try:
+                    send(b"Y" + token)
+                except OSError:
+                    self.persist(previous)
+                    self.status = "Pairing interrupted. Show a new QR code to retry."
+                    raise
+                self.status = ""
+                if self.on_paired is not None:
+                    self.on_paired(key)
                 return
             auth = digest(secret).hex()
             if action not in (2, 3, 4) or not self.tokens.get(auth):

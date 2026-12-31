@@ -1,25 +1,31 @@
 import io
+import math
 import os
 import time
 from pathlib import Path
 
 import qrcode
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QMessageBox, QPushButton, QVBoxLayout, QWidget
 
 from .dialogs import StyledDialog
 from .mobile import NetworkMonitor, Receiver
+from .theme import ACCENT, ACCENT_TINT
 
 
 class MobileDialog(StyledDialog):
+    paired = Signal(str)
+
     def __init__(self, parent):
         super().__init__("Phone sharing", parent, 440)
         self.setModal(False)
         self.owner = parent
         self.setWindowTitle("Spona  ·  Phones")
         home = Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local")) / "Spona" / "Mobile"
-        self.receiver = Receiver(home, parent._folder)
+        self.paired.connect(self.show_paired, Qt.ConnectionType.QueuedConnection)
+        self.paired_key = None
+        self.receiver = Receiver(home, parent._folder, self.paired.emit)
         self.monitor = NetworkMonitor(self.receiver)
         self.monitor.start()
         self.previous = None
@@ -32,9 +38,16 @@ class MobileDialog(StyledDialog):
         self.networks = QLabel("Detecting networks…")
         self.networks.setWordWrap(True)
         layout.addWidget(self.networks)
-        note = QLabel("Scan the QR code in Spona and check the matching phone ID. Only checked phones can send.")
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        self.success = QLabel()
+        self.success.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.success.setStyleSheet(
+            f"color: {ACCENT}; background: {ACCENT_TINT}; border-radius: 8px; "
+            "font-size: 16px; font-weight: 600; padding: 12px;"
+        )
+        layout.addWidget(self.success)
+        self.note = QLabel()
+        self.note.setWordWrap(True)
+        layout.addWidget(self.note)
         self.phones = QVBoxLayout()
         layout.addLayout(self.phones)
         self.code = QLabel()
@@ -66,11 +79,19 @@ class MobileDialog(StyledDialog):
         if self.receiver.text:
             self.owner._set_clipboard_text(self.receiver.text, "mobile")
 
+    def show_paired(self, key):
+        if self.receiver.expires or key not in self.receiver.tokens:
+            return
+        self.paired_key = key
+        self.refresh()
+        self.owner._notify(f"✓ Upareno  ·  {key[:8]}", "ok", 4000)
+
     def pair(self):
         routes = self.monitor.active
         if not routes:
             QMessageBox.information(self, "Spona", "Connect to Wi-Fi, Ethernet or Tailscale and try again.")
             return
+        self.paired_key = None
         self.receiver.invite(self.receiver.candidates())
         self.refresh()
 
@@ -119,9 +140,9 @@ class MobileDialog(StyledDialog):
             self.previous = current
             while self.phones.count():
                 self.phones.takeAt(0).widget().deleteLater()
-            for key, active in current.items():
+            for key, selected in current.items():
                 box = QCheckBox("Phone   " + key[:8])
-                box.setChecked(active)
+                box.setChecked(selected)
                 box.toggled.connect(lambda selected, k=key: receiver.select(k, selected))
                 row = QWidget()
                 layout = QHBoxLayout(row)
@@ -131,7 +152,17 @@ class MobileDialog(StyledDialog):
                 remove.clicked.connect(lambda checked=False, k=key: self.remove_phone(k))
                 layout.addWidget(remove)
                 self.phones.addWidget(row)
-        seconds = max(0, int(receiver.expires - time.monotonic()))
+        if self.paired_key not in current:
+            self.paired_key = None
+        self.success.setVisible(self.paired_key is not None)
+        if self.paired_key:
+            self.success.setText(f"✓ Upareno  ·  {self.paired_key[:8]}")
+            self.note.setText("Sharing enabled for this phone." if current[self.paired_key] else
+                              "Check the matching phone ID below to allow sharing.")
+        else:
+            self.success.clear()
+            self.note.setText("Scan the QR code in Spona and check the matching phone ID. Only checked phones can send.")
+        seconds = max(0, math.ceil(receiver.expires - time.monotonic()))
         visible = bool(seconds and active)
         self.code.setVisible(visible)
         if visible:
@@ -142,8 +173,12 @@ class MobileDialog(StyledDialog):
         else:
             self.displayed = None
             self.code.clear()
-        self.status.setText(f"Expires in {seconds // 60}:{seconds % 60:02}" if seconds else
-                            receiver.status or ("Ready to pair" if active else "Checking again automatically…"))
+        if seconds and active:
+            self.status.setText(f"Expires in {seconds // 60}:{seconds % 60:02}")
+        else:
+            ready = "" if self.paired_key else "Ready to pair"
+            self.status.setText(receiver.status or (ready if active else "Checking again automatically…"))
+        self.status.setVisible(bool(self.status.text()))
         self.preview.setText((receiver.text or "")[:120])
         self.copy.setEnabled(bool(receiver.text))
         if self.isVisible():

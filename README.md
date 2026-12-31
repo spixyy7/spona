@@ -5,21 +5,23 @@
 
 Send pictures, screenshots and text from Android or iPhone to a Windows gallery over Wi-Fi or Tailscale.
 
-**Windows 0.8.1 · Android 1.0.2 (Android 10+) · iOS 16+**
+**Windows 0.8.2 · Android 1.0.2 (Android 10+) · iOS 16+**
 
-[Download Android 1.0.2](https://github.com/spixyy7/spona/releases/tag/android-v1.0.2) or [get the Windows and iPhone packages](https://github.com/spixyy7/spona/releases/latest). The iPhone package needs device signing before installation.
+[Windows installer](https://github.com/spixyy7/spona/releases/latest) · [Android 1.0.2](https://github.com/spixyy7/spona/releases/tag/android-v1.0.2) · [iPhone 1.0.1](https://github.com/spixyy7/spona/releases/download/v0.8.1/Spona-1.0.1.ipa)
+</div>
+
+The iPhone package needs device signing before installation.
 
 ## Android language
 
 Tap the language button in the top-right corner, before or after pairing. Choose **English**, **Srpski** (Latin script) or **Follow device language**. A Serbian device locale uses Serbian, and other device languages default to English. On Android 13 and newer, the selection is also available in Android’s per-app language settings. Switching languages keeps your pairing and sharing preferences.
-</div>
 
 ## Pair a phone
 
 1. Start Spona on Windows. Choose **Change** to set a save folder, then open **Phones** or press **F5**.
 2. Spona automatically detects Wi-Fi, wired LAN and Tailscale. Wait for the network names to appear. At least one route must be reachable from the phone.
 3. Click **Show one-time QR code**. Scan it inside Spona on your phone. On Android you can also choose a saved QR image. Use only a code displayed by your own computer.
-4. Compare the eight-character phone ID on both screens. Check that phone on the PC. A newly paired phone starts unchecked.
+4. The QR code closes automatically when pairing succeeds. Look for the green **✓ Upareno** (Paired) confirmation. Compare the eight-character ID on both screens and check the matching phone on the PC. Newly paired phones start unchecked.
 5. Enable only the kinds of data you want to send on the phone. All three switches start off.
 
 Keep the Windows app running. You can close the Phones panel after pairing. Uncheck a phone to pause receipt, use **Forget** to revoke that device, or use **Disconnect all phones** to revoke every device. To switch computers, disconnect in the mobile app and pair again.
